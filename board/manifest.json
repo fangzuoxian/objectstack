@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "repo": "objectstack-ai/objectstack",
-  "generated_at": "2026-09-20T20:23:26.504Z",
+  "repo": "fangzuoxian/objectstack",
+  "generated_at": "2026-12-23T19:55:11.853Z",
   "walk_phase": "history",
   "walk": {
     "open_set": {
@@ -10,60 +10,77 @@
       "cursor": null
     },
     "delta": {
-      "complete": false,
+      "complete": true,
       "cursor": "2026-09-20T19:51:32Z",
-      "since": "2026-09-20T13:46:26Z",
+      "since": "2026-09-20T19:51:32Z",
       "slice": 300
     },
     "history": {
-      "complete": false,
+      "complete": true,
       "cursor": "2026-09-06T07:39:37Z"
     }
   },
-  "since": "2026-09-05T15:52:58Z",
-  "since_reason": "the open set is complete — the closed history resumes at 2026-09-05T15:52:58Z",
+  "since": "2026-09-06T07:39:37Z",
+  "since_reason": "the open set is complete — the closed history resumes at 2026-09-06T07:39:37Z",
   "next_since": "2026-09-20T19:51:32Z",
-  "resume": {
-    "since": "2026-09-06T07:39:37Z",
-    "phase": "history",
-    "stopped_by": "budget",
-    "reason": "the per-run budget of 800 requests is spent"
-  },
+  "resume": null,
   "counts": {
     "issues_open": 525,
     "issues_closed": 7226,
+    "issues_transferred": 0,
     "pulls_open": 18,
     "pulls_closed": 8404,
     "records": 16173
   },
   "board": {
-    "open_issues_count": 539,
-    "open_pull_requests": 23,
-    "read_at": "2026-09-20T20:21:26.923Z"
+    "open_issues_count": 0,
+    "open_pull_requests": 0,
+    "read_at": "2026-12-23T19:55:07.918Z"
   },
   "count_check": {
-    "verdict": "pending",
-    "reason": "the open set is complete but was enumerated in an earlier run and this run's delta did not catch up with the live board, and the closed history is still walking — cards closed or opened since then are archived in their old state",
-    "expected": 516,
+    "verdict": "surplus",
+    "reason": "the reconcile was cut short (the open listing answered EMPTY 6 times from the beginning, so it named nothing to compare), so this is the census before it against the board read before it",
+    "expected": 0,
     "archived": 525,
-    "shortfall": null,
-    "surplus": null,
+    "shortfall": 0,
+    "surplus": 525,
     "gone_ledger": 0,
-    "ok": null
+    "ok": false
   },
   "freshness": {
     "verdict": "fresh",
-    "pending_since": "2026-09-20T14:21:53.659Z",
-    "reason": "no count-check verdict since 2026-09-20T14:21:53.659Z, still inside the 24 h this archive accepts"
+    "pending_since": null,
+    "reason": null
   },
-  "requests": 800,
+  "requests": 20,
   "run": {
-    "numbers_read": 471,
-    "files_written": 931,
-    "walk_complete": false,
+    "numbers_read": 0,
+    "files_written": 0,
+    "walk_complete": true,
     "open_set_completed_here": false,
     "delta_ran": true,
-    "delta_completed_here": false,
-    "delta_requests": 300
+    "delta_completed_here": true,
+    "delta_requests": 6,
+    "blank_pages_reasked": 10,
+    "reconcile": {
+      "first": {
+        "verdict": "surplus",
+        "expected": 0,
+        "archived": 525,
+        "shortfall": 0,
+        "surplus": 525
+      },
+      "listed": null,
+      "candidates": 0,
+      "left": 0,
+      "reread": [],
+      "transferred": [],
+      "destroyed": [],
+      "unreadable": [],
+      "blank_pages_reasked": 5,
+      "reason": "the open listing answered EMPTY 6 times from the beginning, so it named nothing to compare",
+      "wrote": 0,
+      "cut_short": true
+    }
   }
 }
