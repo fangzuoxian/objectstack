@@ -1,5 +1,530 @@
 # @object-ui/auth
 
+## 19.1.0
+
+### Minor Changes
+
+- ffe79a2: feat(auth): an OIDC sign-in provider may declare `iconUrl`, drawn on its sign-in button
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  
+  An `oidcProviders` entry (`OidcProviderConfig`) may now carry `iconUrl`, an absolute image URL (for example an `https:` URL or a `data:` URL of an SVG). `GET /auth/config` serves it unchanged on that provider's entry in `socialProviders` (`AuthProviderInfo.iconUrl`), and the sign-in button draws it at 16 px in place of the default mark. A provider without it, and every built-in social provider, is served and drawn exactly as before; an image that fails to load falls back to the default mark.
+  
+  ```ts
+  oidcProviders: [
+    {
+      providerId: 'corp_sso',
+      name: 'Corp SSO',
+      clientId: '…',
+      clientSecret: '…',
+      discoveryUrl: 'https://idp.example.com/.well-known/openid-configuration',
+      iconUrl: 'https://idp.example.com/mark.svg',
+    },
+  ],
+  ```
+  
+  A value that is not an absolute URL (an icon name, a relative path) is refused. Nothing to migrate.
+
+### Patch Changes
+
+- 83b3d03: perf(ui): the console's packages read zod-free spec helpers from `@objectstack/spec/browser-safe`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`** (re-exports only, each already declared in a zod-free module and the same object its home subpath serves): `isCustomizationPackage`; the field value-type families `BOOLEAN_VALUE_TYPES`, `SINGLE_OPTION_TYPES`, `CALENDAR_DATE_TYPES`, `CLOCK_TIME_TYPES`, `COMPUTED_VALUE_TYPES`, `FILE_REFERENCE_TYPES`, `INSTANT_TYPES`, `STRING_VALUE_TYPES`; `isExtensionFieldName`, `BASE_FIELD_DISPLAY_WHITELIST`, `resolveFieldHistory`; `BUILTIN_MEMBERSHIP_ROLE_OPTIONS`; `PAGE_TEMPLATE_OPEN_GRID`, `EXPRESSION_BINDABLE_TEXT_KEYS`, `formExplicitlyWithdraws`; `recordChangeTriggerHookEvents`; `getMetadataCreateSeed`; `isPublicFormServedField`; and the list-view grouping helpers `compileListViewGroupRowsQuery`, `COLUMN_SUMMARY_AGGREGATION`, `LIST_VIEW_GROUP_COUNT_ALIAS`, `columnSummaryAlias`, `columnSummaryNodeFunctions`, with the `QueryInput` type the last of them returns a query of. The entry's built graph still links no `zod`.
+  - **ui imports switched.** 160 ui source files whose every spec value import is served by `./browser-safe` now take those values from it (type imports stay on their home subpaths as `import type`). Same objects, so no behaviour changes; a file no longer reaches a protocol subpath's schema graph through a plain helper.
+  - No schema, parse, accepted value, default or refusal text changes.
+- 3018e1d: Account and sign-in pages from the owner walkthrough (#40303), and the invitation page's brand colour (#40877):
+  
+  - Profile: saving your name, applying a cropped photo and removing the photo each show a success toast, like every settings form.
+  - Invitation page: names the person who invited you by their name (from the public invitation preview), falling back to their email.
+  - Invitation page: takes the brand colour set in Setup › Branding as its primary colour, the same rule as the sign-in pages, so the colour no longer changes at set-password. `@object-ui/app-shell` now exports that rule (`authBrandPrimary`, `AUTH_BRAND_PRIMARY_CLASSES`, `servedAuthBrandPrimaryProps`); the console's sign-in layout reads it from there.
+  - Register page with self sign-up closed: the title reads "Registration is by invitation" instead of "Create an account" (new key `auth.register.byInvitationTitle`).
+  - Forgot-password page on a deployment that sends no mail: says so before you submit, instead of promising a link.
+  - New keys `profile.avatar.updated` and `profile.avatar.removed`.
+  
+  Clause-②: yes (widening: new `@object-ui/app-shell` exports and new i18n keys)
+  Metadata-protocol: none
+- b39923a: fix(console): an invitee who reopens an invitation they already accepted sees they joined, with a way in
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The console's accept-invitation page now reads the server's `409 INVITATION_ALREADY_ACCEPTED` answer by its code. It says the invitation was already accepted and that the invitee joined the organization, by the name the answer carries, with an "Open organization" button. The button makes that organization the active one and opens the console root, the same way Continue does after accepting.
+  
+  Before, the page showed its generic "This invitation has already been used, has expired, or was revoked" sentence. Every other refusal reads as before, including the not-found answer for an unknown, expired or revoked invitation, or one whose recipient has since left the organization.
+  
+  `@object-ui/auth` now carries `organizationId`, `organizationName` and `organizationSlug` from a refusal's body on the thrown error, as strings only. `@object-ui/i18n` adds the three new strings in every shipped language. No prop or metadata changed. Nothing to migrate.
+- 7e95101: feat(auth): the sign-in page continues into an administrator's forced password change, so the temporary password is typed once
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A person whose administrator created or reset their account with a temporary password used to sign in with it and then meet a full-screen form that asked for the same temporary password again. Now `LoginForm`, after a password sign-in, reads the session once; when it reports `PASSWORD_RESET_REQUIRED` the form asks for the new password (twice) right there and sends the password just typed as the current one, to the same change-password endpoint. The server's rule is unchanged: a password change still proves the current password.
+  
+  - The password just typed is held in memory for that step only. It is dropped when the change succeeds, when the person chooses "Sign out instead", and when the page is left, and it is never written to browser storage.
+  - The step's checks and refusals read as the full-screen form's do: matching passwords, the served length rule, a new password different from the temporary one, and the same sentences for a wrong current password and a length refusal.
+  - Everyone who reaches the posture another way keeps today's full-screen form: someone coming back later, signing in another way (single sign-on, a verification code), or with two-factor sign-in on. An expired password is not this step either.
+  - `LoginForm` calls `onSuccess` once the session has been read, and after a forced change once it has been made. A host that reacts to the session instead of `onSuccess` can follow the sign-in through the new `onSignInStepChange` prop and hold its own work until the form lets go. The console's sign-in page does this.
+  - `LoginFormLabels` gains the `forcedPasswordChange*` members, and `@object-ui/i18n` carries their `auth.login.*` keys in every language.
+- cbb1894: Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The console follows a leave of the active organization without a reload. A
+  metadata action that posts better-auth's `organization/leave`,
+  `organization/delete` or `organization/remove-member` over the data lane now
+  reports a possible move of the active organization, as `create`, `set-active`
+  and `accept-invitation` already did. The provider reads the session and the
+  organization list once: the list drops the row that went, and when the
+  session's own `activeOrganizationId` says the server holds no active
+  organization any more, the console drops its own too (the account footer, the
+  `X-Tenant-ID` stamp and the member row with it), exactly what the next full
+  load would show. A session answer without that field moves nothing.
+  
+  The same report is now raised for a click that runs through the action door
+  (`POST /api/v1/actions/OBJECT/ACTION`), the road a declared `type: 'api'`
+  action such as Leave Organization or Set Active takes: when the door call
+  succeeds and the declared target is one of those six endpoints, the console
+  rereads the session as it does for a direct call. For that, `@object-ui/auth`
+  now exports `ACTIVE_ORGANIZATION_MOVING_ENDPOINTS` (the one list of those
+  endpoints), `movesActiveOrganization(url, method)` (its matcher) and
+  `notifyActiveOrganizationMayHaveMoved()` (raises the report; emit-only, the
+  emitter stays package-internal).
+- f53f5a6: feat(console): a Linked Accounts page where a person links and unlinks their own sign-in methods
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The Account app's Linked Accounts entry now opens a page instead of the `sys_account` list (framework ADR-0166 D5). It lists every way the signed-in person can sign in:
+  
+  - Their password, shown as "Password". It is not a linked account, so it has no Unlink button; the password is managed on the profile page.
+  - Each identity linked to their account, with an Unlink button. Unlinking asks first, naming the method and the account. The last way in is not offered. A session older than the server's fresh age is asked to sign in again, and the page says nothing changed.
+  - Each sign-in method the deployment serves that they have not linked, with a Link button. Linking goes to that service to confirm and comes back to the page, whether it was linked or refused. A refusal is said on the page.
+  
+  The page also reads `?link=<provider id>`. It asks the person whether to link that method, and the link starts only when they press the button. An empty `?link=` points at the list. A method the deployment does not serve says no link was started, and the value is not shown.
+  
+  A sign-in refused with `signup_disabled` (the method is linked to no account here and signing up through it is off) now has its own sentence on the login page. When the address names a method the deployment serves, the sentence names it, and after the person signs in another way the console takes them to Linked Accounts to link it. When that method is the only way in, the sentence says to ask an administrator.
+  
+  `@object-ui/auth` adds `listLinkedAccounts`, `unlinkAccount` and `linkSocialAccount` to the client and the auth context (optional members, supplied by `createAuthClient`), the `LinkedAccount` and `LinkSocialAccountOptions` types, `CREDENTIAL_PROVIDER_ID`, `LINK_PROVIDER_PARAM` and `refusalReturnURL`. `SocialSignInButtons` now sends a refused sign-in back with the pressed provider as `?link=`. `@object-ui/i18n` adds the page's copy and the three `signup_disabled` sentences in all eleven language packs.
+- 4d9adbb: perf(console): the organization list, the active member row, the auth config and the caller's regional defaults are asked at parse time on a full load
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On a full reload of a signed-in console these reads left only after the first wave of boot reads had answered and the console had rendered far enough to ask, a whole extra round trip on a slow link. They need nothing from that wave, so `index.html` now asks them during parse, beside the existing early reads, and the console adopts each answer instead of asking again:
+  
+  - **`GET /api/v1/auth/organization/list`, `GET /api/v1/auth/organization/get-active-member` and `GET /api/v1/auth/config`** go into the existing early-read slot, spelled as the auth client's bearer fetch sends them, and that fetch now adopts a matching read under the same rules `createAuthenticatedFetch` already applies (same URL and headers, once, within a minute, never across a signed-out session). The member row is asked only when an active organization is stored, and is dropped unless the session names that same organization. The config is asked on the shell's routes.
+  - **`GET /api/v1/auth/me/localization`** leaves at parse time on every signed-in boot, not only a device's first visit. With a stored language choice it states the language the console booted in and leaves at once; otherwise it waits for discovery, as the first-visit read always did. `LocalizationFetchProvider`'s first attempt takes it when it is the same request, and asks again at once if it failed.
+  
+  Anything that differs costs the console one request of its own, never a different answer. Storage usage and the preference rows are still asked by the console: the first waits on the admin answer, the second on the keys the mounted surfaces need.
+- 1ed43a2: Signing out of the wrong account on an invitation comes back to that invitation when the sign-out goes through an identity provider (objectstack#42893).
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - `useAuth().signOut` and the auth client's `signOut` accept `{ returnTo }` (the new exported type `SignOutOptions`): the page the person who signs in next goes on to, when the sign-out leaves the app through the identity provider's logout. It is an in-app path without the SPA basename, such as `/accept-invitation/ID`; anything else is dropped. The address sent to the provider does not change, since a provider redirects only to an address registered with it: the tab keeps the path for at most ten minutes and reads it once.
+  - `useAuth()` serves it on the return as `signOutReturnTo`, with `clearSignOutReturnTo()` for the page that takes it over. The sign-in pages open with it as `?redirect=`, and the Console's root goes to it after a sign-in through `afterSignOut: 'identity-provider'`.
+  - **Sign out and switch account** on the accept-invitation page passes its own address. The one-step link in the invitation mail is not kept across the trip: the person signs in or signs up, then accepts.
+  - A sign-out without `returnTo` sends and returns as before.
+- 66e358a: fix(console): an open dialog keeps what was typed when the session renews, and opens at its final width
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An open create or edit dialog could go blank while someone was typing in it. When any API answer carried a renewed session token, the console read the session again, treated the unchanged person as a new one, reloaded their organization list and redrew the whole page, so the dialog came back empty. A renewal for the same person now leaves the page as it is. A person whose fields changed, or a different person, is still taken as before.
+  
+  The New and Edit dialogs, and a create or edit an action opens, also opened narrow and widened a moment later on any object with more than six fields, because the dialog counted its fields only after reading the object's definition. The console already holds that definition when it opens the dialog and now hands it over, so the dialog has its final width from the first paint. `ModalForm` gains an optional `objectDef` prop for this; a host that does not pass it sees no change. No metadata changed. Nothing to migrate.
+- 614322a: fix(plugin-auth, console): the refusal of a default password is shown in the reader's language
+  
+  Clause-②: yes (widening) — widened face: `details.cause: 'dev_seed_password'` on two plugin-auth refusals; `refusalText` and `refusalSentence` exported from `@object-ui/auth`; two new keys in `@object-ui/i18n`, `auth.login.errors.defaultPasswordChoice` and `auth.login.errors.defaultPasswordSignIn` (its TranslationKeys and all eleven locale packs)
+  Metadata-protocol: none
+  
+  A server outside development mode refuses the development seed password, when someone signs in with it and when someone chooses it. The console showed the server's English sentence for both in every language, because each refusal shares its error code with others.
+  
+  Both refusals now carry `details: { cause: 'dev_seed_password' }` beside their unchanged status, code and message. The console reads that cause and shows a localized sentence in all 11 languages: on sign-in and the forced password change that follows it, sign-up, forgotten and reset password, set password, first-run setup, an invitation accepted with a new password, the expired-password screen and the profile page. A client that reads only the code sees no change.
+  
+  `refusalText(error, messages)` and `refusalSentence(error, messages)` are now exported from `@object-ui/auth`: they look up `CODE:cause` first, then `CODE`. The phone sign-in, phone reset and one-step invitation calls of its client now carry the refusal's `details` on the thrown error, as the other calls already did.
+- 5e4bbec: fix(console): a server that is still starting no longer signs the person out
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Opening the console asks the server whether the stored sign-in is still good. A server that was starting answered 503, and the console read that as a refusal: it removed the sign-in and opened the sign-in page. Now a 5xx, 408 or 429 answer, a network error, and no answer within 10 seconds keep it. The loading screen stays while the console asks again, for about a minute, and nothing is shown as signed in before the server confirms it. A 401, any other refusal, and a 200 that names no user still remove the sign-in, on the later checks too.
+- 9bf5f38: fix(console): sign-in pages go on only to a path inside the app, and a password change signs out the other devices
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The Console's sign-in, sign-up and set-password pages, and the callbacks they hand to single sign-on and email verification, now read the address to go on to by one rule: a path inside this app. Any other address goes to the Console home. `@object-ui/auth` exports that rule as `isInAppPath`, for a host that builds its own sign-in page.
+  
+  The change-password form on the profile page, the forced change at sign-in and the expired-password screen show a **Sign out other devices** box. It is ticked to start with, and the change then ends the account's other sessions. Clear it to keep them for that change. The person stays signed in, in the organization they were working in. `LoginFormLabels` gains the optional `forcedPasswordChangeSignOutOthersLabel`, and the locale packs gain the box's label under `auth.login` and `auth.passwordChange`.
+  
+  No metadata changed. Nothing to migrate.
+- e14bd11: fix(console): the invite dialogs stop saying no email goes out once mail is set up, without a reload
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An administrator who sets up mail in Setup and then opens Invite User (or Resend Invitation) in the same tab now sees the dialog without the "no email will go out" notice. Before, the notice stayed until the page was reloaded: the console read the deployment's auth config (`features`) once per signed-in stretch, so a change the server already served did not reach the action predicates and notices.
+  
+  - `@object-ui/auth`: `AuthClient` gains an optional `refreshConfig()`, which drops the cached `GET /config` answer and reads it again; the client from `createAuthClient` implements it. `AuthContextValue` gains an optional `refreshAuthConfig()`: it resolves with the new answer and gives `getAuthConfig` a new identity, so every effect keyed on it reads the new answer. A hand-built client or context without them keeps working as before.
+  - `@object-ui/console`: the settings page calls `refreshAuthConfig()` after every successful save, clear or action, on any namespace (the sign-in doors and other served flags move the same way). A failed re-read keeps the answer the console holds. A load or a refused save reads nothing new.
+  
+  Nothing to migrate.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [d64c775]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [37ac366]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [0a131f8]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [4bdc4d4]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [4871475]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [103c54b]
+- Updated dependencies [83697e6]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [049557b]
+- Updated dependencies [038dc88]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [7ad933a]
+- Updated dependencies [da5a795]
+- Updated dependencies [94650e7]
+- Updated dependencies [94650e7]
+- Updated dependencies [a9ed809]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [84cf907]
+- Updated dependencies [74f3d3a]
+- Updated dependencies [0403382]
+- Updated dependencies [5092b5b]
+- Updated dependencies [6abe06b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [048f5b5]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [585275d]
+- Updated dependencies [ed6e7b7]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [7501e72]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [d802299]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [a186d68]
+- Updated dependencies [9b3088c]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [014117c]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [fb94413]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [87a283c]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [758efbb]
+- Updated dependencies [648304f]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [5113048]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [b1c9ff5]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [93c070a]
+- Updated dependencies [df50f34]
+- Updated dependencies [f50bca4]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [0186f13]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+  - @objectstack/spec@19.1.0
+  - @object-ui/types@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

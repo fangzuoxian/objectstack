@@ -1,5 +1,856 @@
 # @object-ui/types
 
+## 19.1.0
+
+### Minor Changes
+
+- 6cb499d: feat(spec,ui): an action declares the toast tone of each outcome (`outcomeSeverity`), so bad news is no longer a green success toast
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  
+  An `api` or `script` action that declares `outcomeMessages` may now declare `outcomeSeverity` beside it: a map from the same outcome name to one of `info`, `success`, `warning`, `error`. The toast that shows the outcome's sentence takes that tone; an outcome left out, and every action that declares no map, is shown as a success toast exactly as before.
+  
+  ```ts
+  outcomeMessages: {
+    delivered: 'Test delivered: the receiving system answered {{ result.responseCode }}.',
+    not_delivered: 'Test not delivered. Reason: {{ result.error }}',
+    sending: 'Test sent, but the receiving system has not answered yet.',
+  },
+  outcomeSeverity: { not_delivered: 'error', sending: 'info' },
+  ```
+  
+  The tone changes the toast's style only. An outcome means the work was done and says how it went, so refresh, `onSuccess`, chains, Undo and the returned result run as for any success; when the work was not done, the handler answers a refusal, which shows the failure toast and stops a chain. The console reads only the outcome name the handler answered, never another field of the answer.
+  
+  Publishing refuses a value outside the four, an entry that names no `outcomeMessages` entry, and the key wherever `outcomeMessages` is refused: on a `url`, `modal`, `flow` or `form` action, beside `resultDialog`, and beside `operation: 'update'`. `outcomeTone` is answered with the rename to `outcomeSeverity`.
+  
+  - `@objectstack/spec`: `ActionSchema.outcomeSeverity`; the `outcomeMessages` describe now calls the map result copy. The Studio action form offers the key as JSON next to `outcomeMessages`.
+  - `@object-ui/core`: the runner's success toast takes the declared tone (`declaredOutcomeSeverity`); `ActionDef` declares the key, derived from the spec.
+  - `@object-ui/components`: `action:button`, `action:icon`, `action:group` and `action:menu` forward the key to the runner. `@object-ui/types`: `UIActionSchema` declares it.
+  - `@object-ui/app-shell`: the console's error and info toasts keep the description and Undo a success toast carries, so a toned outcome loses neither; switching an action's type in Studio clears the key with `outcomeMessages`.
+  - First users: the webhook "Send Test" shows "Test not delivered" as an error toast and "still sending" as an info toast; the five invite actions show an invitation created on a server with no mail (`link_only`) as a warning toast.
+  
+  Nothing to migrate.
+- 05a5cfc: feat(spec,ui): a field group that places a related list declares how many blank lines it starts with on the create form
+  
+  Clause-②: yes (widening: a new optional key on `ObjectFieldGroupSchema` and on the `object-master-detail-form` details entry)
+  Metadata-protocol: added
+  
+  **The key.** A `fieldGroups` entry with `relatedList` takes `initialRows`, a whole number of at least 1. The parent's create form then opens that table with as many blank lines, so a sales order starts with a line ready to fill instead of "No items yet" and an Add click. It is refused at `fieldGroups[i].initialRows` on a group without `relatedList`, and absent means no starting lines, as before.
+  
+  **How a starting line behaves.** It is the line Add makes: every column empty, the child object's static defaults over them, and untouched until someone edits a cell. An untouched line is not saved and its empty required cells are not flagged; the save's notice counts it with the other blank lines it skipped. The edit form shows the stored lines and adds none. A table drawn as a list with a per-row form (`inlineEdit: 'form'`) starts empty, and the count is capped at the collection's `maxRows`. After "create another", the next record opens on its starting lines again.
+  
+  **The block entry.** The `object-master-detail-form` details entry gains the same `initialRows`, with the same meaning; the console fills it from the placing group, and a page author can write it on the block. `@object-ui/types`' `ObjectFormSchema.subforms` entries carry it too.
+  
+  **Studio.** The object metadata form's field-group repeater offers it as an Initial Rows row, labelled and explained in every translated locale.
+  
+  Nothing changes for metadata that does not write the key.
+- 8c1b17e: feat(spec,approvals,console): an action param may declare its own `lookupFilters`, and the Reassign and Set manager pickers no longer offer a person the server refuses
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  Skills-docs: follow-up owed — skills/objectstack-ui/rules/actions.md, skills/objectstack-data/rules/field-types.md
+  
+  An action param may now declare `lookupFilters`, the entry shape of `FieldSchema.lookupFilters` (`{ field, operator, value, orEmpty }`). On a field-backed param the entries apply after the borrowed field's own, so a param narrows the picker it borrows and never widens it. A `{ $record: 'path' }` value reads the one row the action's dialog was opened on (a record page's header or a list row), as the server served it, so the path may also name a leaf of the object's `attachedOnRead` block (such as `viewer.reassign_refused_user_ids`). With no single row (a bulk action) or an empty value, the entry is left out. The key is refused on a param that draws no picker (a `type` other than `lookup`, `master_detail`, `user` or `tree`, or an inline param with no `type`).
+  
+  ```ts
+  params: [
+    {
+      field: 'submitter_id',
+      name: 'to',
+      lookupFilters: [
+        { field: 'id', operator: 'notIn', value: { $record: 'viewer.reassign_refused_user_ids' } },
+      ],
+    },
+  ],
+  ```
+  
+  The approval request row now serves `viewer.reassign_refused_user_id`: the submitter's user id when the step sets `excludeSubmitter`, or when the viewer may reassign only through the administrator override; `null` otherwise. The Reassign action's picker filters on `viewer.reassign_refused_user_ids`, the list that holds that person and everyone already waiting on the request, so it no longer offers a person the reassign door refuses, and still offers the submitter where the door accepts them. The Set manager action's picker leaves out the user being edited. The door's refusals are unchanged; the pickers only stop offering what they refuse.
+  
+  New export from `@objectstack/spec/data`: `LookupFilterEntrySchema` with its `LookupFilterEntry` and `LookupFilterEntryParsed` types, the one entry schema both `FieldSchema.lookupFilters` and `ActionParamSchema.lookupFilters` use. In `@object-ui/fields`, `resolveActionParams` resolves a param's own entries against the dialog's row and no longer names `lookupFilters` as a resolved-only key; `@object-ui/types`' `ActionParam` admits the key by reference to the spec. Nothing to migrate.
+- 049557b: feat(ui): a `row-table` row action runs an action an object declares
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  A `row-table` row action takes `type: 'object_action'`: `{ name, type: 'object_action', object: 'sys_invitation', action: 'copy_invitation_link', recordId: 'id' }`, with an optional `label` and `visible`. It runs the named action on the `object` record whose id the row holds at `recordId`, with the confirmation, inputs, result dialog, success message, `variant` and `requiredPermissions` the object declares. Before, a page wrote an `api` row action for the same endpoint and lost all of them.
+  
+  The entry is offered to a caller who holds the action's `requiredPermissions`, on a row that `visible` admits and that holds an id. The record is read when the action is chosen, and the action's own `visible` and `disabled` are judged on it: when either says no, a toast says so and nothing runs. The keys of a `url` or `api` action are refused on this type, because the declared action already says them.
+  
+  `os validate`, `os build` and `os lint` refuse an `action` the named object does not declare (`action-name-undefined`). Saving a page over the metadata API reports the same miss as a warning. An object the stack does not define is not judged.
+  
+  `@object-ui/react` exports `useElementApiReread()`, the page's re-read signal, for a block that runs a write itself.
+  
+  In `@object-ui/types`, `RowTableRowAction` was an interface and is now a union of `RowTableRequestRowAction`, the shape it had, and `RowTableObjectRowAction`, the new one. TypeScript code that reads `target` from a `RowTableRowAction` checks `type` first, and an interface that extended it extends `RowTableRequestRowAction` instead.
+- 038dc88: feat(ui): a `row-table` column draws a day with `format: 'date'`, and a row action says what its success toast says with `successMessage`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  - **`format: 'date'`**, on a column and on a `secondary` part: a timestamp is drawn as its day in the viewer's locale and time zone (`Dec 11, 2026`), the date half of what `datetime` draws. A value with no time, such as `2026-12-11`, is the day it names in every zone. Before, `datetime` was the only date format, so a full timestamp showed where a day would do.
+  - **`successMessage`** on an `api` row action: a string or an inline translation map, shown in the success toast in place of the line naming the action's `label`. `{{ record.FIELD }}` holes are filled from the row and `{{ result.FIELD }}` holes from the endpoint's answer. The toast of a refusal is still the server's sentence. A blank message, one on a `url` action, and one holding a `${…}` token (the spelling `target` takes) are refused.
+  
+  A `row-table` that declares neither draws and toasts as before.
+- 7ad933a: feat(ui): the badge takes a `tone` — neutral, info, success, warning or danger — also from page metadata
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  
+  A status chip picks its colour pair with one prop instead of a run of colour classes. `tone` is drawn from the status pair tokens (a subtle background and its text colour, light and dark), on the badge's own 12px text, 16px line, weight 500 and pill shape. When `tone` is set it alone decides the colours; `variant` keeps its meaning when it is not.
+  
+  - **`Badge` component** (`@object-ui/components`): `tone` prop, also on `badgeVariants`.
+  - **`badge` block**: a `tone` input, declared on the strict authoring face; any other word, `error` included, is refused at the parse.
+  - **`hero` block**: `statusTone` gains `info` and draws through the badge's `tone`, so its five colours are the same tokens.
+  
+  No existing badge is restyled; a page that sets neither key draws as before, except the hero status chip, whose four existing tones now use the status pair tokens instead of 15% tints of the theme colours.
+- da5a795: feat(ui): the alert block takes a `severity` — info, warning, error or success — drawn in the status colours
+  
+  Clause-②: yes (widening: the `alert` block gains an optional `severity` input)
+  Metadata-protocol: added
+  
+  An in-page notice says how serious it is with one key instead of hand-written colour classes. `severity` takes the same four words as the record banner and an action's notices, and is drawn in the status pair tokens (a subtle background and its text colour, light and dark) by one fixed map: `info`, `success` and `warning` in their own colours, `error` in the danger colours.
+  
+  - **`alert` block**: a `severity` input, declared on the strict authoring face. The tone words `danger` and `neutral` are refused at the parse; there is no alias between the two sets.
+  - When `severity` is set it alone picks the colours and `variant` is not read for them. Setting both is accepted, so a stored page that has `variant` keeps parsing when `severity` is added.
+  - `variant` gains no value. A page that sets no `severity` draws exactly as before, `variant: 'destructive'` included. A newly added alert no longer carries `variant: 'default'` by default, and the designer's input list describes `variant` as the older input and points to `severity`.
+- a9ed809: feat(ui): a `row-table` column draws its value as a status badge — `format: 'badge'` with a `tones` map
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  A `row-table` column can now set `format: 'badge'`: each cell is drawn as a status chip in one of the five badge tones (neutral, info, success, warning, danger), so a status column such as an invitation's state no longer needs hand-assembled colour classes.
+  
+  - `tones: { value: tone }` picks each value's colour; a value the map does not name is drawn `neutral`.
+  - The chip's text is the value's label from the column's optional `enum` map (a string or an inline translation map), else the value as written. A missing, `null` or empty value draws "—" and no chip.
+  - A tone outside the five words, `error` included, is refused at the parse; `tones` on a column that is not `badge` is refused too.
+- 84cf907: feat(ui): a `row-table` row action shows the sentence its answer carries with `resultMessage`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  An `api` row action takes `resultMessage`, a dotted path into the endpoint's answer, such as `resultMessage: 'adminAccessNote'`. The path is rooted where a `successMessage` hole's `result` is: inside the `data` of a `{ success, data }` answer. When a 2xx answer carries a string there, the success toast shows it, as plain text and exactly as the server sent it. When it carries none, or a blank or a value that is not a string, the toast says `successMessage`, else the line naming the action's `label`, as before. A refusal shows the server's sentence as before.
+  
+  A path that is not dotted segments, and `resultMessage` on a `url` action, are refused by the zod arm and by the block's error panel.
+  
+  `@object-ui/core`: the action runner's `toast` options take `answerPath`, the path the block hands it.
+- 74f3d3a: feat(ui): a `row-table` row action sends constant body fields with `bodyExtra`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  An `api` row action takes `bodyExtra`, the object action's own key: constant request body fields sent beside the row values `values` reads, such as `values: { itemId: 'id' }, bodyExtra: { status: 'paused' }`. Before, `values` was the only way to fill the body and took row paths alone, so a constant had to go in the target's query string.
+  
+  A key that `values` or an input's `name` already fills is refused at that key, by the zod arm and by the block's error panel, because the body would hold only one of the two. Also refused: a key opening with `_`, `recordId`, a `${…}` token (it would be sent as written; a row value goes in `values`), and `bodyExtra` on a `url` action. A row action without `bodyExtra` sends the body it sent before.
+- 0403382: feat(ui): a `row-table` row action can mark itself destructive with `variant: 'danger'`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  A `row-table` row action takes `variant: 'danger'`, the object action's own key and value (`ActionSchema.variant`), for an action that destroys or revokes something, such as removing a member from an organization. Its menu entry is drawn in the destructive colour, as the list view row menu draws a danger action, and its `confirmText` confirmation asks with a destructive confirm button, as the record page's Delete does. A row action without `variant` draws and asks exactly as before.
+  
+  `danger` is the one value taken: every row action is an entry in the row's "⋮" menu, so the button styles `primary`, `secondary`, `ghost` and `link` would draw nothing different. Any other value, `destructive` included, is refused by the zod arm at `variant` and by the block's error panel naming the key.
+- 5092b5b: feat(spec,plugin-detail): a related list inside a page card can drop its own card with `variant: 'bare'`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  `record:related_list` takes `variant: 'card' | 'bare'`, the words `object-metric` already uses for the same choice. `card` is what the list has always drawn, and it stays the default. `bare` drops the list's own outline, fill and side inset, so a list placed inside a `page:card` no longer reads as a box in a box: its title and its table line up with the card's other content. It holds in every state of the list (rows, empty, load failed) and at phone width.
+  
+  ```ts
+  {
+    type: 'page:card',
+    properties: {
+      title: 'Members',
+      children: [{
+        type: 'record:related_list',
+        properties: { objectName: 'sys_member', relationshipField: 'organization_id', variant: 'bare' },
+      }],
+    },
+  }
+  ```
+  
+  A panel in the record page's related column and the enlarged tab keep their own look and do not read the key. Nothing changes for a page that does not set it.
+- 6abe06b: feat(ui): `hero`'s avatar can be a square with rounded corners, so a logo keeps its corners
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  `hero`'s `avatar` takes an optional `shape`: `'circle'`, or `'square'` for a square with rounded corners, the shape the organization pages draw a logo in. The picture and the name's letter both take it. Before, the avatar was always a circle, so a square logo had its corners cut off.
+  
+  An avatar that declares no `shape` is a circle, as before. `avatar-stack` items stay circles and refuse the key.
+- 509c0a0: feat(spec,layout,app-shell): a sidebar entry opens the record its own `dataSource` names
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  An `object` navigation entry's `recordId` takes a new template variable, `{data}`: the value the entry's own `dataSource` selects. Use it for an entry that stands for one record whose id only the server knows, because it differs per organization.
+  
+  ```ts
+  { id: 'nav_our_company', type: 'object', label: 'Our Company',
+    objectName: 'account', recordId: '{data}',
+    dataSource: { provider: 'api', read: { url: '/api/v1/data/account?is_own_company=true&top=1' }, path: 'records.0.id' } }
+  ```
+  
+  The console opens the record in place, without reloading, and marks the entry on that record's page and on no other. Until now the only way to write such an entry was a `url` entry over an endpoint that redirects to the record, which reloaded the whole console on every click and was never marked.
+  
+  The entry is hidden while the read is pending, after it fails, and when the selected value is not an id. It never opens the object's list instead. Point `path` at the id itself: `{data.id}` is not a template variable. An entry that declares no `dataSource` behaves as before. In an app whose context selector has the id `data`, an entry with a `dataSource` now reads its own value, and an entry without one still reads the selector's.
+  
+  `@object-ui/layout` exports `navRecordIdReadsData` and `navRecordIdFromData`, and `NavTemplateContext` takes an optional `entryData`, the function a host hands over so that `resolveHref` and `resolveActiveNavItem` can read an entry's bound value. Without it such an entry has no address: `NavigationRenderer`'s default visibility hides the entry. A host that passes its own `evaluateVisibility`, and `AppSchemaRenderer`, whose default does not look at the entry, draw it with the link `#` unless the host hides it.
+- 048f5b5: feat(ui): a `row-table` row action collects inputs in its dialog, a column draws a second line, and each row is a card on a phone
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: semantic
+  
+  Three additions to the page `row-table` block, so a page that lists rows from an API answer (an AI employees page, say) can turn a row off with a reason, show who did it, and be used on a phone.
+  
+  - **Row action inputs.** An `api` row action may declare `params: [{ name, label, type, required?, placeholder?, helpText?, defaultFrom? }]`, with `type` one of `text`, `textarea` or `tags` (a list of strings, sent as a list). The inputs are drawn in one dialog headed by the action's `confirmText` (no separate yes/no question first), an empty required input keeps the dialog open with a sentence naming it, and what was typed is sent beside the action's `values`. `label`, `placeholder` and `helpText` take a string or an inline translation map, like `label` and `confirmText` already do. An input may start from a row value: `defaultFrom` is a dotted path into the row (a `tags` input takes the strings of a list there, so a dialog that edits an AI's grants opens with its current ones). Under a host whose action runner has no param-collection handler the dialog cannot be drawn, so the block does not run such an action and the row shows that it failed, instead of sending it without its inputs. An input on a `url` action, an input type outside the three, an input named like a `values` key or `recordId`, and a repeated input name are refused, by the zod arm and by the block's error panel.
+  - **A second line in a cell.** A column may declare `secondary: [{ path, label?, format? }]` (1 to 4 parts): a muted line under the value, its parts joined by " · ", each a row value led by its optional word and drawn as text or, with `format: 'datetime'`, as an instant. A part whose value is missing is left out, and the line is drawn only when one part has a value.
+  - **Phone layout (every `row-table`).** Below `md` each row is a stacked card: the first column with the row's "⋮" menu in the corner (a 44 px target), then every other column as its label and value; a row that offers no action draws `rowActionsFallback` on its own line under the first column. Before, the table kept its columns in a sideways scroller, so a row's status and its menu were off the first screen.
+  - A `row-table` that declares none of the new keys draws as before from `md` up; below `md` it draws the cards, which is why this is declared `semantic`.
+- 7501e72: Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered nav-item-data-source-face-refused -->
+  
+  **BREAKING**: a navigation entry's `dataSource` refuses `face`. The key says what a page element draws while its API binding loads or after it fails. A navigation entry draws nothing for its binding: it is hidden until the read answers. The key used to pass and do nothing; now `defineApp`, `os validate`, `os build` and the metadata save refuse it at the entry's `dataSource` and say to delete it. No published release accepted `face` on a navigation entry, so only an app written against an unreleased build can carry it.
+  
+  ## Migration
+  
+  FROM `dataSource: { provider: 'api', read: { url }, path, face: 'quiet' }` on a navigation entry TO `dataSource: { provider: 'api', read: { url }, path }`. The fix is to delete `face`; nothing changes on screen. On a page element, `face` is unchanged.
+  
+  `@objectstack/spec/ui` exports the navigation entry's binding as `NavItemApiDataSourceSchema`, with the type `NavItemApiDataSource`: the page element's `ElementApiDataSourceSchema` without `face`. `@object-ui/types` judges a navigation entry with it.
+- 13d304a: fix(console): the list deep link follows the page-address rule: an address opens a dialog or a confirmation, never runs an action directly
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: semantic
+  
+  - **A nav entry's `runAction` opens the action's dialog or confirmation on arrival.** Landing on an object list whose address names one of its toolbar actions (`?runAction=NAME`, which a nav `runAction` writes) opens what a press would put in front of the person first: the action's parameter dialog or its confirmation. The person still fills in the dialog or confirms, and cancelling runs nothing. An action that asks nothing first (no `params` and no `confirmText`) is not run and nothing opens; the list draws as usual, and a development build says on the console that the link opens nothing. A disabled or hidden action, and a name no toolbar action carries, open nothing. The environment list's create link is unchanged in what a person sees: the create action asks for a name, so its dialog opens as before. To keep a link that lands on an action, give the action a `confirmText` or its `params`.
+  - `@objectstack/spec`, `@object-ui/types`: the `runAction` description and its docs say what it does: it opens the action's dialog or confirmation on arrival.
+  - `@object-ui/components`: the `autoTrigger` flag that `action:button`, `action:icon` and `action:menu` consume now opens only. Each renderer builds the payload a click would hand to `execute` and executes it only when `addressOpens` answers true for that payload: `asksBeforeRunning` from core, counting the parameter dialog only when the runner has a param collection handler to show it. A host `onClick` callback is never called from the flag, and a disabled action does not open (it opens once if it becomes enabled while the flag is still set). A click is unchanged.
+  - `@object-ui/core`: exports `asksBeforeRunning(action)`, the runner's own test for whether `execute` asks before it runs (a confirmation, or a parameter dialog), and adds `ActionRunner.hasParamCollectionHandler()`.
+
+### Patch Changes
+
+- 37ac366: fix(types): an empty navigation `keywords` list is refused with the spec's prescription
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The `@object-ui/types` mirror of a navigation entry refuses `keywords: []` with the same text the platform's save door gives: "a navigation entry's `keywords` list is never empty — give at least one word a person would type to find the entry, or leave the key out." It used zod's default "too small" text before, so `objectui validate` refused without saying what to write. The accept set does not change: what parsed still parses, and an empty list was refused before too.
+  
+  In the Console (unpublished), saving a translated label in the design-mode menu no longer re-saves a hand-written empty `keywords` list on that entry, which the translation save door refuses.
+- 942e6de: fix(types)!: `@object-ui/types` no longer re-exports `ActionLocationSchema`; import it from `@objectstack/spec/ui`
+  
+  Clause-②: no (narrowing) — removes one published `@object-ui/types` export, `ActionLocationSchema`, a re-export of `@objectstack/spec/ui`'s schema; no metadata key is added or narrowed
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) Only a re-export leaves @object-ui/types: ActionLocationSchema itself stays published by @objectstack/spec/ui unchanged, so no spec key, accepted value, metadata type or stored shape changes and there is nothing for objectstack migrate meta to rewrite; runtime-export-retired does not apply because the retired name is a re-export of a spec Zod schema that is not retired. The compiler names the one-line import fix. -->
+  
+  Nothing in the console read `ActionLocationSchema` through `@object-ui/types`, yet that one re-export kept the whole `@objectstack/spec/ui` schema graph (about 110 KB gzip) on the console's first load. It is removed (ruling 7768968688 on objectstack#40029, which overrides objectui#2561 decision (a) for this one name). `ACTION_LOCATIONS` and the `ActionLocation` type stay, unchanged.
+  
+  **BREAKING** for code that imported `ActionLocationSchema` from `@object-ui/types`. No metadata changes.
+  
+  - FROM `ActionLocationSchema` from `@object-ui/types` TO `ActionLocationSchema` from `@objectstack/spec/ui`. It is the same schema object, so every parse and every message is unchanged.
+- 942e6de: feat(spec): two more first-load names on `@objectstack/spec/browser-safe`; the console's eager readers of `@objectstack/spec/ui` read zod-free names, or load the schema where they already wait or before they render
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`.** `DASHBOARD_DATE_RANGE_DEFAULT_RANGE`, the preset a dashboard's `dateRange` takes when it names none, and `matchesInlineLocaleMap`, the schema-free verdict of `InlineLocaleMapSchema`. Each is the same object `@objectstack/spec/ui` serves, and the entry's built graph still links no `zod`.
+  - **One declaration.** `DashboardSchema`'s `dateRange.defaultRange` default reads the new constant. `InlineLocaleMapSchema` is built from the key grammar declared beside `matchesInlineLocaleMap`, and a test holds the two verdicts equal over a corpus that covers every arm. Both new modules ship beside the `*.zod.ts` files that import them.
+  - **The console.** `isInlineLocaleMap` asks `matchesInlineLocaleMap`. The dashboard date-range default, the `action:group` location list (`PAGE_COMPONENT_ACTION_LOCATIONS`), `ACTION_LOCATIONS`, the AI chat component ref, the view round-trip keys, the view filter group test and the record highlights count are read from `@objectstack/spec/browser-safe`. A form's redirect verdict (`FormViewSchema`) and an action's declared `preflight` judgement (`ActionSchema`) load their schema with `import()` after the step they already wait on, so `checkSubmitRedirectUrl`, `resolveSubmitRedirect`, `judgeActionPreflight` and `resolveParamDialogCompanion` now return promises.
+  - **Schemas a render parses with load at boot, off the first load.** A page element's and a navigation entry's API binding (`ElementApiDataSourceSchema`), the AI inquiry page's copy (`AiChatNavParamsSchema`) and the list state a URL carries (`ViewFilterRuleSchema`, `ListViewSchema`, `GroupingConfigSchema`) are judged while a component renders. Those schemas now sit behind one module of `@object-ui/react` loaded with `import()`, which the console starts loading at boot. New on `@object-ui/react`: `loadSpecUiRenderSchemas`, `loadedSpecUiRenderSchemas`, `useSpecUiRenderSchemas` and `useSpecUiRenderSchemasWhen`, the hooks suspending until the schemas have loaded, and `judgeElementApiDataSourceWith`, the API-binding verdict with the schema handed in (it replaces `judgeElementApiDataSource`, retired in its own changeset). A node without an API binding, navigation without one, and an AI inquiry entry without `params` never wait; a list page, and anything that does need a schema, may show its route's loading placeholder for one chunk load on a cold first visit. Each value is still judged by the same schema before anything is shown.
+  - No schema, parse, accepted value, default or refusal text changes, and no validation is dropped.
+- adff987: feat(spec): more zod-free `data` helpers on `@objectstack/spec/browser-safe`; the console reads its `data` helpers there
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`.** `emptyGroupValueFor`, `CONTROLLED_BY_PARENT_MASTER_INVALID`, `controlledByParentMasterOf`, `provisionPrimary`, `EXTENSION_FIELD_SUFFIX`, `readFieldGroupMembership`, `isVirtualSearchField`, `PLAIN_TEXT_READING_OF_TYPE`, `fieldValuePlainText`, `htmlToPlainText` and `markdownToPlainText`, with their parameter and result types. Each is the same object `@objectstack/spec/data` serves, and the entry's built graph still links no `zod`.
+  - **`isAggregateCompatibleWithFieldType`** builds its "every field type" rows from `FIELD_TYPES`, the array `FieldType` is built from, instead of `FieldType.options`, so its module no longer imports the field schema. The rows list the same types. It is still served from `@objectstack/spec/data` only for now.
+  - **The console** reads those helpers, and the ones the entry already served, from `@objectstack/spec/browser-safe` wherever a first-load module imported them from `@objectstack/spec/data`. The field type lists in the picklist binding, the object field editor and `ACTION_PARAM_FIELD_TYPES` come from `FIELD_TYPES`; `ACTION_PARAM_FIELD_TYPES` is now that array itself, with the same members, and keeps its published type `ActionParamFieldType[]`.
+  - No schema, parse, accepted value, default or refusal text changes.
+- 4bdc4d4: perf(ui): the remaining ui value imports of zod-free spec helpers read `@objectstack/spec/browser-safe`, and a lint guard keeps them there
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **ui imports switched.** Every ui source file that value-imported a name `@objectstack/spec/browser-safe` serves from another spec entry (`@objectstack/spec`, `/ui`, `/data`, `/kernel`, `/shared`) now takes exactly those names from `./browser-safe`; its other spec imports stay where they were, and a declaration left holding only types became `import type`. Same objects, so no behaviour changes. The console's app shell is among them and ships in `@object-ui/console`.
+  - **Guard.** The ui lint config refuses such an import in ui source (tests and stories excepted). The name lists are derived from `packages/spec/src/browser-safe/index.ts` when the config loads, never copied, and a type-only import is never refused.
+  - No schema, parse, accepted value, default or refusal text changes.
+- 83b3d03: perf(ui): the console's packages read zod-free spec helpers from `@objectstack/spec/browser-safe`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`** (re-exports only, each already declared in a zod-free module and the same object its home subpath serves): `isCustomizationPackage`; the field value-type families `BOOLEAN_VALUE_TYPES`, `SINGLE_OPTION_TYPES`, `CALENDAR_DATE_TYPES`, `CLOCK_TIME_TYPES`, `COMPUTED_VALUE_TYPES`, `FILE_REFERENCE_TYPES`, `INSTANT_TYPES`, `STRING_VALUE_TYPES`; `isExtensionFieldName`, `BASE_FIELD_DISPLAY_WHITELIST`, `resolveFieldHistory`; `BUILTIN_MEMBERSHIP_ROLE_OPTIONS`; `PAGE_TEMPLATE_OPEN_GRID`, `EXPRESSION_BINDABLE_TEXT_KEYS`, `formExplicitlyWithdraws`; `recordChangeTriggerHookEvents`; `getMetadataCreateSeed`; `isPublicFormServedField`; and the list-view grouping helpers `compileListViewGroupRowsQuery`, `COLUMN_SUMMARY_AGGREGATION`, `LIST_VIEW_GROUP_COUNT_ALIAS`, `columnSummaryAlias`, `columnSummaryNodeFunctions`, with the `QueryInput` type the last of them returns a query of. The entry's built graph still links no `zod`.
+  - **ui imports switched.** 160 ui source files whose every spec value import is served by `./browser-safe` now take those values from it (type imports stay on their home subpaths as `import type`). Same objects, so no behaviour changes; a file no longer reaches a protocol subpath's schema graph through a plain helper.
+  - No schema, parse, accepted value, default or refusal text changes.
+- cd1ebf5: feat(ui): a menu entry for an object that has no label of its own shows the object's plural label ("Companies"), not its singular ("Company")
+  
+  Clause-②: no
+  Metadata-protocol: semantic
+  
+  Who sees it: everyone using an app whose menu lists an object without writing a `label` for it. Both `npm create objectstack` templates (Starter and Blank) do that, and so does an app built from a blueprint.
+  
+  - **Before:** an unlabelled `{ type: 'object', objectName: 'x_company' }` menu entry showed the object's `label`, "Company", while the list page it opens was titled "Companies". A new Starter project's menu read Company / Contact / Article / Task / Note.
+  - **Now:** the entry shows the object's `pluralLabel` ("Companies"), or its `label` when the object declares no `pluralLabel`. The plural shown is the one the server serves for the viewer's language: when that language's translation bundle translates the object's `label` but not its `pluralLabel`, the entry shows the untranslated plural as authored, the same text the list page title already shows. Translate `pluralLabel` in the bundle to localise it. A new Starter project's menu reads Companies / Contacts / Articles / Tasks / Notes, with no change to the template. An entry that names a view with no label of its own shows the same plural. The ⌘K command palette's menu rows, `nav:menu` and the Studio's menu preview show the same text. Rows that stand for one record keep the singular: a recent record on Home, a recent record in the command palette and a record in the favourites list still say "Contact".
+  - **`@objectstack/spec`.** The `label` description of a navigation item now says so: an absent label shows the view's label for an entry that names a labelled view, else the object's plural label (`pluralLabel`, else `label`), else the dashboard's, report's or page's label. The view, dashboard, report and page cases are unchanged.
+  - **`@object-ui/types` and `@object-ui/layout`.** The TSDoc of `NavigationEntryItem.label` and of the `NavTargetLabelResolver` contract names the same ladder: an object target answers with its plural label.
+  - **Unchanged:** a `label` you write is shown as written. Nothing is stored: rename an object's `pluralLabel` and the menu shows the new name on the next load.
+  
+  Nothing to do on upgrade. To keep the singular in a menu, write the entry's `label`.
+- 0d1ff1d: feat(spec)!: a relationship field's `inlineEdit`, `inlineColumns` and `inlineAmountField` retire; the parent's placing field group carries them as `inlineEdit`, `formColumns` and `amountField`
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: #42177
+  
+  <!-- adr-0087: registered field-inline-grid-keys-to-placing-group, field-inline-grid-keys-to-placing-group-retired -->
+  
+  **BREAKING** FROM `field.inlineEdit` / `field.inlineColumns` / `field.inlineAmountField` on a `lookup` or `master_detail` field TO `fieldGroups[].inlineEdit` / `fieldGroups[].formColumns` / `fieldGroups[].amountField` on the parent's field group that places the child (`relatedList`). How the parent's form edits a child is the parent's layout, not the relationship's (ruling 7732150933 on #41407), and since 19.0 a child reaches the parent's form only through such a group, so the three keys move there. Each value moves unchanged. No switch restores the field keys.
+  
+  - **Refused.** The three field keys are `retiredKey()` tombstones: authoring one fails `tsc` and the parse, with a prescription naming the group key, at `os validate`, `os build` and `os lint`. They were removed in `@objectstack/spec` 19.1.0.
+  - **Conversion** (protocol 19, `field-inline-grid-keys-to-placing-group`, applied after `master-detail-amount-field-defaulted` so that entry still reads a child's `inlineAmountField`; `os migrate meta --from 19.0`, stored rows and built artifacts): on a relationship whose parent is in the stack, each value moves onto the group the served parent draws for the child (a `.custom` extension's `fieldGroups`, else the parent's own, else an extension's `place[].group`). Where that group already declares the key, the field's value is deleted and the group's stands. Where no group places the child, the form never inlined it, so the key is deleted with a notice that names the group to add. Where the parent is not in the stack, a source keeps the key and reports a TODO; a built artifact deletes it with a notice naming the group key to write. On a field that is not a relationship, the keys are deleted.
+  - **Stored rows** (`applyConversionsToStoredItems`, new in `@objectstack/spec`): the doors that read every stored object row together convert them as one batch, so a stored child row's values land on its stored parent row's placing group (same environment, same state, any package). The boot hydration (`@objectstack/metadata-protocol` `loadMetaFromDb`) and the metadata service's plural read (`@objectstack/metadata` `DatabaseLoader`) serve the moved values without writing; `os migrate meta --stored --apply` re-saves both rows. A one-row read (a single item's read, a Studio edit) still deletes the child's keys with a notice, so run the stored pass before editing such a child in Studio. Where the parent has no placing group, or is not a stored row, the keys are deleted with a notice. Where a bare `relatedList: '<child>'` names two relationships of the child, the first one's values move and the second one's notice names both.
+  - **Readers.** `attachInlineSubforms` (app shell), `deriveDetail` / `MasterDetailForm` / `RecordBodyTableEditor` (plugin-form), `defineStack`'s identity-only column check and the lint's field-consumer, option-label and form-factor rules read the placing group only. A stored field value is no longer read beside a group. `MasterDetailForm` reads the parent's field groups off the schema its header form already loads.
+  - **Studio.** The field form no longer offers the three keys; the object form's field-group repeater offers `formColumns`, `inlineEdit` and `amountField`, and their help no longer names a relationship-field fallback (all 11 locales).
+  - **Lint.** `columns` on a field names the placing group's `formColumns` in its hint. A placing group's `formColumns` and `amountField` are judged and credited against the child.
+  - **Tests and comments only.** `@object-ui/types` retypes the grid field's `columns` to the spec's `InlineGridColumn`; `@object-ui/fields`, `@objectstack/metadata-core` and `@objectstack/platform-objects` change comments, translations and tests; `@objectstack/cli` and `@objectstack/scenarios` change tests and the lint corpus only. The FLS classification and the SQL driver's column map keep the three keys, because a stored body may still carry them until it is converted.
+  
+  Fix: move each value onto the parent's field group whose `relatedList` names the child:
+  
+  ```ts
+  // FROM — on the child object
+  fields: { invoice: { type: 'master_detail', reference: 'invoice', inlineEdit: 'grid', inlineColumns: [{ name: 'product' }, { name: 'quantity' }], inlineAmountField: 'amount' } }
+  // TO — on the parent object
+  fieldGroups: [{ key: 'lines', label: 'Line Items', relatedList: 'invoice_line', inlineEdit: 'grid', formColumns: [{ name: 'product' }, { name: 'quantity' }], amountField: 'amount' }]
+  ```
+  
+  `os migrate meta --from 19.0` lists the entry `field-inline-grid-keys-to-placing-group`.
+- 171530a: feat(spec)!: a relationship field's `relatedListColumns` retires; a related list's columns are the parent's `relatedLists` entry `columns`, the placing field group's `tableColumns`, or the bringing package's `place` entry
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: follow-up #41416
+  
+  <!-- adr-0087: registered field-related-list-columns-to-parent, field-related-list-columns-retired -->
+  
+  **BREAKING** FROM `field.relatedListColumns` on a `lookup` or `master_detail` field TO the parent's layout: the `columns` of the parent's `relatedLists` entry `{ list, columns }` (the list's tab, and the body table a field group places), the `tableColumns` of the parent's field group that places the child (a table with no tab), or, when the parent is in another package, `place: [{ list, columns }]` on the child package's `objectExtensions` entry for the parent. Which columns a child's list shows on the parent's page is the parent's layout, not the relationship's (ruling on #41407). The field names are unchanged. No switch restores the field key.
+  
+  - **Refused.** `relatedListColumns` is a `retiredKey()` tombstone: authoring it fails `tsc` and the parse, with a prescription naming the three parent keys, at `os validate`, `os build` and `os lint`. It was removed in `@objectstack/spec` 19.1.0.
+  - **Conversion** (protocol 19, `field-related-list-columns-to-parent`; `os migrate meta --from 19.0` and built artifacts):
+    - Columns equal to the child's `highlightFields`, led by its name field (the columns the list derives anyway), are deleted: the list draws the same columns without them.
+    - Parent in the same package: the columns go on the parent's entry for the list (`list` is the child, or `<child>.<field>` when the child has several relationships to the parent). Where the parent declares no `relatedLists`, or declares `'*'`, the entries are written in front of `'*'` in the default order, with the lists around them named bare, so none of the lists the package carries moves. Other packages' tabs can still move, and the notice names how: a list placement another package writes on the parent with no anchor stands right before `'*'`, so it now comes after the lists named there; a parent that declared no `relatedLists` now declares them, so the list placements other packages write on it start to apply; and a list of another package's child that this package does not carry stays at `'*'`, after the lists named ahead of it, even where that package registers first. A bare entry becomes `{ list, columns }`; an entry that already has `columns` keeps them. A bare entry that names several lists of one child, one of which carries columns, is split into one `<child>.<field>` entry per list, in field order, at its position, so each list keeps its own columns. Where the stack's own extension of a child it defines redeclares one of its relationship fields, the extension's definition is the one served, at the place the child declares the field: its columns move, the list keeps that place among the child's lists, and the columns on the replaced definition, which never showed, are deleted with a notice.
+    - Where the parent lists other entries but no `'*'` and not this list: a table a field group of the parent places takes the columns as that group's `tableColumns` (unless it declares its own), since naming it would add a tab; a list another package brings gets an entry where the record page draws it, after the named tabs and before a trailing approvals / activity-stream run, with the other such lists ahead of it named bare; any other list is not drawn, so its columns are deleted with a notice.
+    - Parent in another package: the columns go on the child package's `objectExtensions` entry for the parent as `place: [{ list, columns }]` (on the extension that already places the list, else the first one, created when missing; a new placement has no anchor, so it stands at the end of the parent's named tabs, ahead of other packages' lists no entry names; an existing placement's own `columns` stand; a bare placement naming several lists of a child the package defines is split the same way; one naming another package's child, to which the package's extension adds the lookup, is refused at `defineStack` and not applied, so it is left as it is (its own `columns` too, which never apply) and the columns go on a `<child>.<field>` placement of their own, written before it). They apply where the parent declares `relatedLists` and no entry there only covers the list (an entry naming the bare child, for a `<child>.<field>` placement, keeps its own display and leaves the placement's columns unapplied); where it declares none, its tab draws the child's derived columns. The notice says both.
+    - Stored object rows read together convert as one batch, so a stored child row's columns land on the stored parent row by the rules above. A built artifact, or a stored row whose parent is not read beside it, deletes the key with a notice. Until the stored pass has run, the metadata save door refuses a save of a stored child row that still carries the key (`409 RESOURCE_CONFLICT`), as it does for the other keys the pass moves off a child; only two shapes, judged from the child row alone, do not hold the save: columns equal to the derived set, and a relationship that derives no list. Every other one holds it, whether the pass then moves the columns or deletes them because of the parent (a code-defined parent, a parent `relatedLists` that does not draw the list or is not a list, a parent entry or placing group with its own columns, a draft child whose parent has only an active row). A malformed parent `relatedLists` keeps the key in sources with a TODO.
+  - **Readers.** The record page no longer reads the FK key (`deriveRelatedLists`): a list's columns are its parent entry's, else derived. The lint's object-field-refs rule no longer walks the retired position; `related-list-column-unknown` keeps judging the parent entry's columns.
+  - **Studio.** The field form no longer offers the key (all 11 locales). The object form's `relatedLists` entries and field-group repeater carry the columns.
+  - **Platform objects.** `sys_team_member`'s two lookups lose their columns; `sys_team` and `sys_user` declare them on their `relatedLists` entries instead. `sys_user`'s entry is written as the conversion writes it: the lists the user page draws before Teams are named ahead of it and `'*'` closes the list, so no tab of a page that derives the user's lists moves.
+  - **Webhooks.** `sys_webhook`'s Recent deliveries list declares its columns (event, status, response code, attempts, last update) on its `relatedLists` entry, and the delivery's `webhook_id` lookup no longer carries them. The list shows the same columns.
+  - **Served object schema.** A `relatedLists` entry's `columns` are read on the child object the entry names, as a placing field group's `tableColumns` are, so column names a caller can't read stay withheld, as before. Where the caller's access to the child can't be determined, the entry is served without `columns` and its tab shows the child's derived columns.
+  - **Comments and tests only.** `@object-ui/plugin-detail`, `@object-ui/plugin-grid` and `@object-ui/types` change comments. `@objectstack/metadata-core`'s FLS classification and the SQL driver's column map keep the key, because a stored body may still carry it until it is converted.
+  
+  Fix: move the columns onto the parent:
+  
+  ```ts
+  // FROM — on the child object
+  fields: { account: { type: 'lookup', reference: 'account', relatedListColumns: ['name', 'status', 'total'] } }  // invoice
+  // TO — on the parent
+  relatedLists: [{ list: 'invoice', columns: ['name', 'status', 'total'] }, '*']                                  // account
+  ```
+- 94650e7: fix(types): the `maxWidth` refusal on a `page` node names the width rule that holds since ADR-0167
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The parse-time message for `maxWidth` on a `page` node said the page takes its max width from `pageType`, "`utility` the narrowest, `home` the widest". A `utility`, `home` or `app` page now draws a centred column 720px wide, or 960px when it holds a table, derived from its blocks, so an author who retyped the page saw no change. The message now names what works: the derived column, a `main` region with `width: 'full'` for the full width, the cap a `record`, `list` or source page keeps, and a `container` with its own `maxWidth` for a narrower column. The `?: never` docblock says the same. Nothing that parsed before is refused, and nothing refused before now parses.
+- ed6e7b7: fix(activity): the run an AI employee's write names is always readable in the record feed, and links to the agent's Runs tab for an author
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A record's activity line for an AI employee's write reads 「AI 员工 工单摘要员（以 Dev Admin 身份） · 运行 run_…」. The run used to sit inside the actor text, which is cut at 40% of the line, so the run id was hidden on desktop and on a phone. The run is now its own piece after the actor. On a narrow line the actor is shortened first, so the run stays whole; only a run id longer than half the line is cut, and the row's tooltip still shows it in full.
+  
+  For a caller who may author metadata (once the session's permissions have loaded), the run is a link to the agent's Runs tab with that run highlighted (`/studio/~all/metadata/agent/<agent>?tab=runs&agentRun=<run>`). The Runs tab is shown only to those callers, so everyone else sees the run id as plain text. If the run is not among the runs loaded, the Runs tab says so.
+  
+  What widens:
+  - `@object-ui/types`: `FeedItem` gains the optional `agentRun` (`agentName`, `runId`, `actorLead`, `runText`), set by `activityRowToFeedItem`.
+  - `@object-ui/react`: new exports `AgentRunLinkContext`, `AgentRunLinkRenderer` and `FeedAgentRun`. The host uses them to link the run, and the record timeline in `@object-ui/plugin-detail` reads them.
+  - `@object-ui/app-shell`: `AgentRunsPanel` takes `focusRunId`. `AGENT_RUN_FOCUS_PARAM` (`agentRun`) joins the reserved URL params.
+  
+  No metadata changed. Nothing to migrate.
+- 014117c: feat(console): a record opened from a list starts loading when the pointer goes down on its name, not after the click
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Opening a record from a list used to send the record page's first request only after the click had navigated, so on a slow link the fields painted one full round trip after the click. The list now starts that same request earlier:
+  
+  - **At the press.** A primary pointer going down on a record's name in a list asks the record page's first request at once; the click that follows opens the page, whose own request joins the one already on the wire, so one request goes out per open. A modifier press (a new tab) asks nothing.
+  - **On a hover.** A mouse that rests on a record's name for 150 ms asks it too. A mouse sweeping over a list keeps at most one such request on the wire: the newest row it rests on waits and goes once the one out answers, and a row it already left is not asked.
+  - **The record page's code** loads while a list is idle, so the first record opened from a list does not wait for it.
+  
+  A list that opens nothing (navigation off, a list-only object) and one that opens records in a new tab ask nothing. Phones are unchanged (a record's name is not a link there). On a touch screen 768 px or wider a finger press on a name asks too, as a mouse press does; when that press turns into a scroll instead of an open, it has cost one read. Hover asks only for a mouse.
+  
+  For renderer hosts: `RelatedRecordActionsValue` gains an optional `anticipateRecordOpen(objectName, recordId, intent)` member that the grid's record link calls with `'press'`, `'hover'` or `'leave'`; and a data source's optional `prefetchRecordPage` may now answer a promise that settles, never rejecting, once its read has answered. Hosts and data sources that leave either out behave as before.
+- afd853c: fix(spec, rest, ui): a form with child rows no longer overwrites a newer save without a version check
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  An operation of the cross-object batch (`POST /api/v1/batch`) may now carry `expectedVersion`, the token the single-record door takes as `If-Match` or a body `expectedVersion` (typically the `updated_at` the client read). Update and delete only. Every token of the batch is compared the way that door compares it, before the first operation runs, against the record as it stood when the batch began, so a line write that recomputes its header's roll-up is never a conflict for the header written after it. A stale token refuses the whole batch with `409 CONCURRENT_UPDATE`, carrying `currentVersion`, `currentRecord` and `failedOperation`, and nothing in the batch is written. An empty or blank token, or one on an operation that addresses a record the same batch creates, is refused `400 VALIDATION_FAILED`, and a token on a create is refused by the schema. Each record the caller can read is locked from that comparison until the batch commits, so of concurrent batches holding the same version one commits and the others are refused; on a database without row locks (the in-memory and MongoDB drivers) the comparison is only a read before the write, and both may commit. Operations without a token run as before. A client that already sent an `expectedVersion` key on a batch operation, which the server used to strip and ignore, now has it judged; an older server still strips it and writes unguarded. A JSON `null` token is refused `400`, where the single-record door reads a body `null` as no token. The check is `ObjectStackProtocolImplementation.assertRecordVersion`, the version check of `updateData` / `deleteData` on its own; a protocol without it refuses a versioned batch `501` rather than write it unguarded.
+  
+  The master-detail form (a record with child rows, in every form layout) now sends each update and delete with the version of the record as the form read it, and the version its own last save returned once it has saved. A stale save opens the same "Save conflict" dialog the other record forms open: Keep editing leaves the form and its draft as they were; Overwrite sends the batch again with the version the 409 named. Before, the stale save answered 200 and replaced the other user's change, with a success toast. `BatchTransactionOperation` gains the optional `expectedVersion`, and the client-side batch emulation forwards it as each write's `ifMatch`.
+- fb94413: fix(react): Undo of an action no longer overwrites a change made after it
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Undoing an `undoable` action wrote the old values back whatever had happened to the record since. When someone changed the same record after the action, pressing Undo replaced their value and said "Change undone".
+  
+  Undo and Redo now send the version the record was left at as `If-Match`. If the record changed after the action, nothing is written, the later values stay, and a "Save conflict" toast says so. The refused operation leaves the undo history. Undoing several actions on one record in a row, or pressing Ctrl+Z twice quickly, works as before. A record with no `updated_at` is undone without the check, as before.
+  
+  Additions:
+  
+  - `UndoableOperation` has the optional members `version` and `priorVersion`, the record's version with and without the operation. A handler that builds its own undo snapshot fills them with `captureUpdateUndoVersions(rowRecord, writtenRecord)` from `@object-ui/core`; without them its undo is not checked.
+  - `useGlobalUndo` takes an optional `onConflict(op)`, called instead of `onUndo` / `onRedo` when the write was refused. Without it, the refusal rejects the `undo()` / `redo()` call.
+  - `UndoManager` has `discard(op)` and `recordVersion(op, direction, version)`.
+  - A list with an `undoable` action also reads each row's `updated_at`.
+  - The locale packs have the key `actions.undoConflict`.
+- aef95d2: fix(ui): kanban swimlanes and gallery sections draw a grouping level's own heading and empty-group word
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A `grouping.fields[]` entry's `label` and `nullLabel` were drawn by the grid only. A kanban now draws `label` beside each swimlane's title and `nullLabel` as the title of the swimlane of cards with no value, and a gallery draws both in its section headers, each level its own. Both take a string or an inline locale map. For example `{ field: 'client_id', label: 'OAuth client', nullLabel: 'No client' }`. A view that sets neither key looks as it did: the value alone, "Uncategorized" on a kanban and "(empty)" in a gallery. The groups, their order and their counts do not change.
+  
+  `@object-ui/core` exports the resolver the three surfaces share: `groupingLevelLabel`, `groupingLevelEmptyLabel`, `groupingLevelOf` and the type `GroupingLevelText`.
+- 87a283c: fix(ui): the gantt, the timeline and the permission-set adjustment log read date-times in the workspace's time zone, not the browser's
+  
+  Clause-②: no
+  Metadata-protocol: semantic
+  
+  A date-time is an instant, and the console shows it in the workspace's time zone (`timezone` from `GET /api/v1/auth/me/localization`). Three places still used the browser's zone, so a person in Los Angeles working in a Shanghai workspace saw a task start on one day in the gantt and on the next day on its record page. No stored value changes, and a date-only value stays on its own day in every zone.
+  
+  - **Gantt.** A gantt view that sets no `timeZone` now runs its calendar (day columns, bars, the today line, labels, the resource view) in the workspace's zone. Before, it ran in each viewer's browser zone. Dragging or resizing a bar writes the moment that calendar shows. A view that sets `timeZone` keeps its own zone, and the resource view now follows it too. A bar whose date falls near a daylight-saving change of either zone is now placed and written at the right hour; it could be an hour off.
+  - **Timeline.** Entries are printed and bucketed (Today, Tomorrow, This week, …) by the workspace's day, and the gantt variant's axis and its default "today" follow it. `dateFormat: 'iso'` now prints that same day; it printed the UTC day.
+  - **Permission-set adjustment log.** The time of each adjustment is printed in the workspace's zone.
+  
+  For a host that renders the gantt itself:
+  
+  - `ObjectGantt` now hands `onBeforeTaskUpdate` dates in the chart's zone also on a chart with no `timeZone`, wherever the page declares a workspace zone. Read with local getters, they give the day and hour the chart shows, as they already did on a chart that sets `timeZone`. They were real instants, so a guard that stores them, or compares them with an instant, is now off by the difference between the two zones.
+  - `makeTzShift`, which the package does not export from its entry point, now returns `identity: boolean` in place of `delta: number`, and its result has the type `TzShift`. Code that read `delta === 0` reads `identity`.
+  
+  A renderer mounted without a localization provider keeps the browser's zone. To keep a gantt view on another calendar, set its `timeZone`.
+- 4bf052c: feat(spec,plugin-detail): a `record:details` section accepts `{ group: '*' }`, which draws the fields no other section of the block draws
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  Skills-docs: none — `skills/objectstack-ui` (rules/pages.md, rules/navigation.md) teaches `record:details` without a section list or as the last resort, and nothing it says changes; `content/docs/data-modeling/object-extensions.mdx` teaches the key
+  
+  An authored record page lists its fields, so a field another package adds to the object was never on it. A page can now ask for the rest:
+  
+  ```ts
+  { type: 'record:details', properties: { sections: [
+    { name: 'identity', label: 'Identity', fields: ['name', 'email'] },
+    { group: '*' },
+  ] } }
+  ```
+  
+  `'*'` draws, at its place, every declared field group no other section names, each under its own heading, then the ungrouped fields. A field another section lists by name is not drawn again, and `hideFields`, field permissions and a group's `visibleWhen` apply as to any section. A section of the rest whose fields are all empty is named in the line that closes the body, as with `hideEmpty: false`.
+  
+  It follows `'*'` in `relatedLists`: any position, at most once, and with no other key beside it. A second one, or a key beside it, is refused at that key with what to write instead. A form section does not take it. `page-section-group-unknown` accepts it. `@objectstack/spec/ui` exports `SECTION_GROUPS_REMAINDER` and `isSectionGroupsRemainder`.
+  
+  A block that holds `'*'` and has no field left to draw for the reader takes no space on the page, unless `showHeader` is on or the record has an approval status to show. A page without `'*'` is drawn as before.
+- 758efbb: fix(ui): the `avatar` block draws the `shape` and `size` it declares
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  An `avatar` accepted `shape: 'circle' | 'square'` and `size: 'sm' | 'default' | 'lg' | 'xl'`, and drew a 40 px circle whatever they said. It now draws them: `square` is a square with rounded corners, its picture and its letters included, and the sizes are 32, 40, 48 and 64 px. A `className` that sets a size or a corner still wins, and the block editor offers both as inputs.
+  
+  An avatar that sets neither looks as before. One that already sets `shape: 'square'` or a `size` other than `default` changes to what it asks for.
+- 04a9123: Clause-②: no
+  Metadata-protocol: none
+  
+  docs(spec,lint,types): `runAction` wording states the address rule
+  
+  The words around a nav item's `runAction` now state one rule everywhere: an address opens an action's own dialog (its params or its declared confirmation), never runs it, and an action with no dialog of its own is neither opened nor run. Updated: the `runAction` description and docblock in `@objectstack/spec` and the generated reference, the message refusing `runAction` with `recordId` (it now says the action would never open, not "auto-run"), the `@object-ui/types` mirror, and the lint surface label, now "Navigation deep-link open". What `runAction` does is unchanged: no key, type, accepted value or behaviour moved, and nothing to migrate.
+- b1c9ff5: fix(console): an audit or activity row served without its recorded details says "Details not shown for now"
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A record write's row that the server serves without its before/after values (an audit-log row with neither `old_value` nor `new_value`, an activity row with neither `summary` nor `metadata`) now says so instead of drawing an empty line, a guessed "updated", or nothing at all. The notice reads "Details not shown for now", in all eleven console languages, and is read from the served row alone: no API or protocol member changes.
+  
+  - Audit log (Setup): the table row carries the notice under its object, and the drawer reads "The values recorded on this row are not shown for now. They remain stored in the audit log." in place of the Change payload. The drawer used to say the row's object "is not available in this environment", and only when the console's object list lacked it; the sentence now names no cause, and shows for every such row.
+  - The audit log's entry page (`sys_audit_log` record page): the banner over such a row reads the same cause-neutral sentence.
+  - Record page: the activity stream keeps such an entry (an audit entry used to be dropped) and reads the notice on its line, or where the values sit on an activity row paired with it; such an entry is not folded into a run of edits. The history tab reads the notice in place of the entry's summary and changes.
+  - The organization's activity feed (the bell's Activity tab, Home's activity card, the activity panel) keeps such a row, which it used to drop for saying nothing, and reads the notice.
+  
+  `@object-ui/core` exports the two readings, `auditRowDetailsWithheld` and `activityRowDetailsWithheld`; `FeedItem` gains an optional `detailsWithheld`. A row whose columns are present (stored empty as `null`, or emptied for a reader served no field of the record) is served as before, with no notice.
+- e15f44a: fix(ui): Setup says, before a grant is saved, that a holder of Manage Metadata counts as an administrator
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A holder of `manage_metadata` can change what every permission set and position grants, so give it only to people you would make administrators. No permission behaves differently. The product and the docs now say so:
+  
+  - **The capability's description** ends with that sentence, in every language Setup ships.
+  - **Setup shows a short notice before the save** when an administrator turns the capability on in a permission set, or gives a person or a position a set that carries it: the permission set page, the position pages, personal exceptions, and every form that picks a permission set or a position by name (a user's page, Create User, an identity provider's group mapping). It informs. The save stays enabled and nothing new has to be confirmed.
+  - **The docs** state the rule once, under *Who may build apps is an administrator* on the permission sets page, and the pages that called the holder a builder or a Studio user link to it.
+  
+  New public surface, all optional:
+  
+  - `DataSource.listCapabilityCarriers(capability)` in `@object-ui/types`: the permission sets that grant a capability and the positions that grant one of those sets, as they are in force. `ObjectStackAdapter` implements it. A data source without it shows no notice in the pickers.
+  - `AdministratorCapabilityNotice`, `ADMINISTRATOR_CAPABILITY` and `carriesAdministratorCapability` in `@object-ui/fields`.
+- f50bca4: feat(ui): a related list on a record page offers Import beside New, with the parent record filled in
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A related list now offers Import wherever the child object's own list page offers it: `userActions.import`, the object's effective API operations and the caller's create grant all have to allow it. `visibleWhen` and `disabledWhen` of `userActions.import` are read against the parent record. It is not offered where an imported row would not be linked to the parent, or where the page author wrote `actions: []` on the list.
+  
+  The wizard fills the relationship field with the open record on every row. The mapping step does not ask for that column, and the downloaded template leaves it out. A file that carries it anyway is checked: an empty cell or one naming the same record imports, and a row naming another record is refused with a sentence that names the row. The related list refreshes when the import ends.
+  
+  New public surface:
+  
+  - `ImportWizard` takes `fixedValues` (`ImportFixedValue[]`, exported from `@object-ui/plugin-grid`): values the opener already knows, sent on every row.
+  - `RelatedRecordHandlers` in `@object-ui/react` takes `onImport` and `importDisabled`. A host that sets neither shows no Import, as before.
+  - `downloadImportTemplate(resource, { fields })` names the template's columns. Called without `fields` it sends what it sent before.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [d64c775]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [0a131f8]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [4871475]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [103c54b]
+- Updated dependencies [83697e6]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [585275d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [7501e72]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [d802299]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [a186d68]
+- Updated dependencies [9b3088c]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [87a283c]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [5113048]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [93c070a]
+- Updated dependencies [df50f34]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [0186f13]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+  - @objectstack/spec@19.1.0
+
 ## 19.0.0
 
 ### Major Changes

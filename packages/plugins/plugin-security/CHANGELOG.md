@@ -1,5 +1,1308 @@
 # @objectstack/plugin-security
 
+## 19.1.0
+
+### Minor Changes
+
+- 8ad74a9: Clause-②: yes — widens the published `ObjectExtensionSchema` accept set with `sharingModel`; contract L2 at CONTRACT_REVIEW_TIER via the seat
+  Metadata-protocol: added
+  
+  An administrator now sets the default record visibility of an installed app's object, tighter or wider than the app's, and record access follows at once (ADR-0168 D3.1).
+  
+  - `ObjectExtensionSchema` gains `sharingModel`: `private`, `public_read` or `public_read_write` (`controlled_by_parent` is refused). Only the object's paired `.custom` package writes it: any other package is refused at save, restore and draft promotion, by `os validate` / `os build` and at the marketplace install, through the arrangement judge (`judgeExtensionArrangement`), and what reaches the registry past those doors is skipped and named in the boot log. New exports beside it: `CUSTOM_ACCESS_KEYS`, `CUSTOM_SHARING_MODELS`, `extensionAccessKeys`, `isCustomSharingModel`, `objectDefaultVisibilityUnavailability`, `objectDefaultVisibilityUnavailableMessage`, `detailMasterOf`, and `isPlatformObjectSchema` (an `isSystem` object or a `sys_` name), moved here from `@objectstack/plugin-sharing` as the one spelling of that test; `sharing-service.ts` imports and re-exports it unchanged.
+  - The registry fold applies the pair's value by role (`applyCustomSharingModel`), never as a scalar of the priority merge. A disabled pair serves the app's value. A stored value that is none of the three serves the object `private` until the row is repaired or deleted, never the app's value (ADR-0168 D4.7). On a platform object, an object the app declares `controlled_by_parent` and an object with no owner field the key is refused at save and never applied.
+  - New door: `GET /api/v1/security/object-default-visibility[/:object]` lists `{ effective, appDefault, adjusted, adjustable, reason }` per installed app object; `PUT /api/v1/security/object-default-visibility/:object` with `{ sharingModel, confirmWidening? }` writes that one key into the pair's published row and into a pending draft of it, never publishing the draft. A value equal to the app's is not stored and an emptied row is deleted; `null` restores the app's value; a widening needs `confirmWidening: true`. A deployment whose metadata protocol cannot ensure the customization package answers `501 NOT_IMPLEMENTED` in the request's language (`object_default_visibility_pair_unsupported`). The caller holds `manage_metadata`. After the save the object's sharing rules are reconciled, and at boot every object served narrower than its app declares it is reconciled too, so a rule shares what it says on existing records.
+  - The whole-object save that widens a packaged object's default visibility keeps refusing (`owd_widening_forbidden`); its sentence now sends the administrator to Setup → Access overview.
+- 78608f8: feat: an admin adjusts the permission sets of an installed app's position — `position_extension` (ADR-0168 D3.2)
+  
+  Clause-②: yes — new published type `position_extension` and stack collection `positionExtensions`; contract L2 at CONTRACT_REVIEW_TIER via the seat
+  Metadata-protocol: added
+  
+  A customer can now keep a difference on a position an installed app declares, without forking the app: a `position_extension` item in the app's paired `.custom` package names the position (`extend`), the permission sets it distributes in addition (`addSets`, each `{ name, package? }`), and the app's own sets it no longer distributes (`removeSets`). Deleting the item returns exactly the app's declaration, and a set the app adds in a later version arrives on the adjusted position with no customer action.
+  
+  - **Who may write it.** Only the app's pair (`<app id>.custom`). `os validate`, `os build`, `defineStack`, the install and the item doors refuse `positionExtensions` on any other package. The built-in audience anchors (`everyone`, `guest`), the reserved built-in identities and positions the platform ships are not adjustable.
+  - **What the item doors judge** (save, draft publish, restore): the position is the app's; each added set resolves to exactly one set, is not one the app already declares, is not also removed, and is not an agent ceiling set; each removed set is one the app's position declares; an item that adds and removes nothing is refused with the prescription to delete it.
+  - **One reading of what a position grants.** `positionGrantedSets` (`@objectstack/core`) answers the app's sets less the removed ones, then the added ones, each read where it belongs: the app's sets from the app's package (a same-named set of another package never stands in), an added set from the package it names, or the environment's reference when it names none. The authorization resolver, the explain engine, the delegated-administration gate, the agent-account and agent-ceiling assignment gates, the access upgrade report and the boot reference report all read it.
+  - **Fail closed.** A stored item the schema cannot read makes the position distribute no set at all, the app's included, and a delegated administrator's assignment writes on that position are refused (503) until it is repaired or deleted. A delegated administrator whose allowlist does not cover an added set cannot assign the position (403 `DELEGATION_SCOPE_VIOLATION`). An added set whose package was uninstalled grants nothing and is named by the boot reference report.
+  - **Setup's position list.** `GET /api/v1/meta/position?include=grants` adds `_adjustment` per position: `status`, `adjusted`, `addedSets`, `removedSets` and the app's own list (`appPermissionSets`).
+  - **Studio.** The type has a translated label and description in the metadata forms, and Studio's draft changes panel counts pending position extensions in every shipped locale.
+- 5cfa297: feat: an admin changes cells of an installed app's permission set, and authorization enforces the changed set everywhere — `permission_extension` (ADR-0168 D3.3)
+  
+  Clause-②: yes — new published type `permission_extension` and stack collection `permissionExtensions`; contract L2 at CONTRACT_REVIEW_TIER via the seat
+  Metadata-protocol: added
+  
+  A customer can now keep a difference on a permission set an installed app ships, without cloning it: a `permission_extension` item in the app's paired `.custom` package names the set (`extend`) and the app (`package`), and carries only the cells it changes — `objects` (the eleven object bits and `readScope` / `writeScope`), `fields` keyed `object.field` (`readable` / `editable`), `systemPermissions` (`add` / `remove`) and `tabPermissions`. Per cell, the customer's value where the item names the cell, the app's current value everywhere else: a later app version that adds an object or a field arrives on the adjusted set, and the item is never rewritten. Deleting the item returns exactly the app's set.
+  
+  - **Who may write it.** Only the app's pair (`<app id>.custom`), and `package` must be the pair's base. `os validate`, `os build`, `defineStack`, the install and the item doors (save, draft publish, restore) refuse `permissionExtensions` on any other package. A platform set is not adjustable, and the target must be a set the app ships. An item that changes no cell is refused with the prescription to delete it.
+  - **One composition point.** The security catalog (`createSecurityCatalogReader`, `@objectstack/core`) composes the app's set with its pair's item at every read — by-name resolution, a holder's sets and the list — keeping the app's address (`_packageId`). Every door reads it there: query, export, field masking, the effective object map and `/me/apps` (system permissions and tabs), explain, the agent ceiling (applied after composition, so an item cannot lift it), a personal exception, and the `everyone` suggestion acceptance (an item that adds a high-privilege bit makes the set unacceptable). An app's default set handed to the security plugin as its baseline is judged on its composed body too.
+  - **Fail closed.** An item the schema cannot read, an unknown cell, or a composed set that fails the set's own shape check makes the set grant NOTHING — never the app's value; the closed set keeps the app's row policies — until the item is repaired or deleted. The boot reference report names each such set with the pair, and lists items written by another package (skipped) or naming a set the app no longer ships (orphan).
+  - **Setup's permission-set list.** `GET /api/v1/meta/permission?include=usage` adds `_adjustment` per set: `status` (`none` / `adjusted` / `unreadable`), the set in force (`composed`) and every cell with its source (`app` / `adjusted` / `added`) and, adjusted, the app's value. The item itself stays the app's original, as Studio reads it.
+  - **For the floor check.** `isGuestDoorRequestedPermissionSet` (`@objectstack/core`) recognises the set a public form door requests by name.
+  - **Studio.** The type has a translated label and description in the metadata forms, and Studio's draft changes panel counts pending permission set extensions in every shipped locale.
+- 1e587b6: feat(security): see who a proposed access change would affect before saving it, and see which organization adjustment shaped an explain answer
+  
+  Clause-②: yes — additive explain output and a new public read door widen the public surface
+  Metadata-protocol: added
+  
+  - **New read door `POST /api/v1/security/access-impact`.** The body names exactly one proposed change: a `positionExtension` body (sets added to or removed from a position), a `permissionSet` with its edited whole content (the same body `PUT /security/permission-sets/:name/adjustment` takes), or a `sharingModel` for one object. The answer lists the people the change would touch: `total`, a page of `people` (default 50, at most 200, `offset` for the next page, `truncated` when more remain), and per person the operations, fields, apps and system permissions they would lose or gain, plus the other sources that still grant what they keep. `counts` gives `holders`, `unchanged`, `unchangedStillAllowed` (unchanged holders who still hold something the change takes from the changed source, through another source; a subset of `unchanged`) and `changedStillAllowed` (changed holders who keep part or all of what the change takes from the changed source, through another source; a subset of `total`). `notices` names linked effects: a sharing rule that shares with the position while the change removes its read, a delegated admin who can still hand the set out, external members among the holders, and an app that stays visible through another set. When a changed set carries row-level rules, `rowLevelRules.permissionSets` names it. Only callers who may manage metadata can use it, and it saves nothing.
+  - **Explain says where an adjustment came from.** `POST /security/explain` answers keep `allowed` exactly as before and gain optional fields. An object-permission contributor and a field verdict carry `adjustment: { kind, permissionSet?, position?, cell?, appValue? }` when an organization adjustment changed the cell (`cell_adjusted`), added it (`row_added`), or added the set to a position (`set_added_to_position`). A set the organization removed from a position is listed with `state: 'removed'` and `adjustment.kind: 'set_removed_from_position'`. The default-visibility layer gains `adjusted: true` and `appDefault` when the organization changed an object's sharing model.
+  - **Schemas** `AccessImpactRequestSchema`, `AccessImpactAnswerSchema` and `ExplainAdjustmentSchema` are exported from `@objectstack/spec/security`. `computeAccessImpact` and the provenance readers are exported from `@objectstack/core`.
+- c1e90ad: feat(security): refuse a permission-set save above the agent ceiling while an AI service account holds the set
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: none — no `skills/**` or `content/docs/**` page teaches saving a permission set an AI service account holds; `content/docs/ai/agents.mdx` says the agent ceiling clears View All, Modify All and the other elevated permissions from whatever sets an account is given, which stays true
+  
+  A save of a `permission` item at the metadata door (a draft save, an active save, a restore) is now refused with `400 VALIDATION_FAILED` when its body carries anything above the ADR-0151 D3 agent ceiling (View All, Modify All, View All Fields, transfer, restore, purge, a system permission or an admin scope) and at least one AI service account holds the set, directly or through a position. The refusal has one `fields[]` entry (`invalid_value`) per breaching item at its path (`objects.OBJECT.KEY`, `systemPermissions`, `adminScope`), with the holding accounts in `constraint.accounts`. Its message names the accounts and the items and says how to reach the intent: set the object's `readScope` to `'org'` and leave View All off. A localized `userMessage` (English, Simplified and Traditional Chinese, Japanese; other locales fall back to English) names the accounts by display name and the items in words.
+  
+  Until now such a save was accepted, and the read-time clamp then cleared the breaching items for the account, so an administrator who ticked View All to widen the account's reads (which drops `readScope`, since the spec refuses the two together) left it reading only its own records.
+  
+  Still accepted: a breaching save of a set only people hold; a save of a set an AI service account holds when nothing in the body breaches the ceiling. Permission-set changes a package upgrade brings do not pass through this door and stay on the read-time clamp. A set people and AI service accounts hold alike is refused the same way: give the people a separate set, or remove the account's assignment, then save.
+  
+  <!-- adr-0087: registered permission-agent-held-ceiling-save-refused -->
+- 4c89bcd: feat(security): refuse an adjustment of an app's permission set that leaves it above the agent ceiling while an AI service account holds it
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: updated here — the Setup door's published contract (`set-adjustment-door.zod.ts`, generated into `content/docs/references/security/set-adjustment-door.mdx`) lists the refusal; no `skills/**` page teaches adjusting an app's permission set that an AI service account holds, and `content/docs/ai/agents.mdx` (the agent ceiling clears View All, Modify All and the other elevated permissions from whatever sets an account is given) stays true
+  
+  A save of a `permission_extension` item (the adjustment of an installed app's permission set, which Setup → Permission sets writes; a draft save, an active save, a restore) is now refused with `400 VALIDATION_FAILED` when the app's set, composed with the item's cells, carries anything above the ADR-0151 D3 agent ceiling (View All, Modify All, View All Fields, transfer, restore, purge, a system permission or an admin scope) and at least one AI service account holds the app's set, directly or through a position. It is the refusal a `permission` save of such a set already answers: one `fields[]` entry (`invalid_value`) per breaching item at its path (`objects.OBJECT.KEY`, `systemPermissions`, `adminScope`), the holding accounts in `constraint.accounts`, a message that names the accounts and the items and says to set the object's `readScope` to `'org'` with View All off, and a localized `userMessage` when the write door states the caller's locales. The Setup door (`PUT /security/permission-sets/:name/adjustment`) now states them: it hands the save the request's locale, then the workspace's, so its refusal's `userMessage` reads in the administrator's language. It asks the refusal before anything else a save does: on a save and on a `?dryRun=true` alike, before it asks for `confirmWidening` (a confirmation does not lift it) and before it installs the app's paired `.custom` package, so a dry run answers the refusal the save would, and a refused first adjustment installs no pair.
+  
+  Until now such an adjustment was accepted, and the read-time clamp then cleared the breaching items for the account in silence.
+  
+  `ObjectStackProtocolImplementation#writePermissionSetAdjustment` (`@objectstack/metadata-protocol`) takes an optional `judgeOnly` and answers it `published: 'judged'`, a new member of `PermissionSetAdjustmentWriteOutcome['published']`. Migration: a caller that switches over `published` exhaustively adds the `'judged'` case; a caller that never passes `judgeOnly` never receives it. A protocol that does not answer a judge-only ask with `'judged'` is treated as not supporting it: the Setup door answers `503 SERVICE_UNAVAILABLE` and goes no further, asking no confirmation and installing no pair.
+  
+  Still accepted: the same adjustment of a set only people hold; an adjustment that leaves the set within the ceiling (an object's `readScope` cell set to `'org'`, its `viewAllRecords` cell `false`); restoring every cell to the app's, which deletes the row. The set is judged as composed, so a breaching cell the app ships is refused too until the adjustment turns it off. Permission-set changes a package upgrade brings do not pass through this door and stay on the read-time clamp. A set people and AI service accounts hold alike is refused the same way: give the people a separate set, or remove the account's assignment, then save.
+  
+  <!-- adr-0087: not-required (already-registered permission-agent-held-ceiling-save-refused) the unreleased entry is extended in this diff to name the permission_extension door beside the permission door -->
+- 05fd5b7: feat(plugin-security)!: a permission set given to a person directly must state its end date and its reason
+  
+  Clause-②: yes (narrowing) — widened: three new exports of `@objectstack/core` (`ACCOUNT_CREATION_GRANT`, `markAccountCreationGrant`, `isAccountCreationGrantFor`); narrowed: the `sys_user_permission_set` write doors
+  Metadata-protocol: semantic
+  Skills-docs: follow-up #42755
+  
+  <!-- adr-0087: registered direct-grant-end-date-and-reason-required -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_permission_set` write doors, for a write by a person, an integration or a flow that runs as a user. No switch restores the old behaviour.
+  
+  A permission set given to a person directly is an exception to what their positions give. Setup's dialog already asked for an end date and a reason, but the server accepted a grant with neither. Now:
+  
+  - **Creating a grant** with no `valid_until` or no `reason` answers `400 VALIDATION_FAILED` with `required` at each one missing, in the caller's language, and nothing is stored. The answer is the same at the data API, `createMany`, `/batch`, both import doors, a flow and MCP.
+  - **Updating a grant** is refused when it clears either value. An update that moves the grant to another user or another permission set is judged as a new grant.
+  
+  Unchanged: ending a grant early (`valid_until` set to now), any other edit of a grant stored earlier with no end date or no reason, system writes (seed data, the platform's own reconcilers), and the permission sets a new account starts with in Create User and Add SSO users.
+  
+  What to change: send `valid_until` and `reason` with every grant your scripts, flows and integrations create. For access with no end date, give the person a position whose `permissionSets` name the set.
+  
+  The last-administrator guard's refusal now says how to leave a platform administrator with no end date: create another user with the `admin_full_access` set, or declare a platform owner in `OS_PLATFORM_OWNER_EMAIL`.
+  
+  The refusal for a window that ends before it starts no longer advises leaving Valid Until empty; it says Valid From may be empty for a grant that starts at once.
+  
+  `@objectstack/core` exports `ACCOUNT_CREATION_GRANT`, `markAccountCreationGrant` and `isAccountCreationGrantFor`, the server-side mark the two account-creation routes set on their own write. A request cannot set it.
+  
+  The scenario runner (`@objectstack/scenarios`) now sends both values when it gives a persona its permission set.
+- 8654050: Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered default-permission-set-second-holder-refused -->
+  
+  A permission set every member receives by default has one holder. A permission-set name that is read with no package keeps one holder, whatever the namespaces (ADR-0150 D3): a set declared `isDefault: true`, a set the `everyone` or `guest` anchor names, and a name that grants (`sys_user_permission_set` rows) carry with no `permission_set_package`. Two packages of two namespaces may still each hold an ordinary permission set of one name (ADR-0150 D9), unchanged.
+  
+  - The registry's package door and item seam, install-local, and the metadata save, publish and restore of a permission set refuse a second package declaring such a name, before anything registers or is stored, with `422 NAMESPACE_CONFLICT` (install-local: `422 PLUGIN_REGISTER_FAILED`) naming the name, the package that holds it and, for grants, their count and the ids of a handful of them.
+  - A deployment that already holds two packages for such a name still boots: the security plugin's catalog reference report names the name, its holders and why it keeps one, at every boot, until one is renamed or uninstalled.
+  - `@objectstack/core` adds `CallerlessPermissionSetUse`, `describeCallerlessPermissionSetUses`, `findCallerlessPermissionSetDoubleHolders` and the grant-row binding (`bindPackagelessGrantPermissionSets`, `notePackagelessGrantRow`, `packagelessGrantRowsNaming`, `packagelessGrantRowCount`), which keeps, per set name, a count and a bounded handful of row ids; `permissionSetHoldersMeet` takes an optional fourth argument. `SchemaRegistry` adds `callerlessPermissionSetUses(name)`.
+  
+  **BREAKING** for a package that declares a permission set under a name another package of another namespace already holds, where either declares it `isDefault: true`, the `everyone` or `guest` anchor names it, or grants carry it with no package: its install, and a save, publish or restore of that set through the metadata door, answered 2xx and now answer 422, registering and storing nothing.
+  
+  Migration — FROM: a second package's set named like a default set another package holds. TO: a set of its own name. Fix: rename the arriving set (prefix it with your package's namespace) and grant or suggest the new name, or uninstall the package that holds the name first; where only grants naming no package carry the name, bind each after review with `os migrate stored-references bind --table sys_user_permission_set --id ID --package PACKAGE`, then install again.
+- 6a318a2: feat(plugin-security)!: deleting a position or permission set that is still assigned is refused; Setup offers to remove the assignments and delete
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered delete-of-a-held-position-or-set-refused -->
+  
+  **BREAKING** accept-set narrowing of the metadata door, for removing the last definition of a `position` or a `permission` item. A delete answers `409 RESOURCE_CONFLICT`, with nothing deleted, and a commit revert lists the item in its result's `failed` and reverts the others, while the name is still in use:
+  
+  - a position: any `sys_user_position` row that names it, in every organization, and any pending, unexpired invitation that would assign it;
+  - a permission set: the `sys_user_permission_set` rows that read it, and every position that hands it out.
+  
+  The refusal names up to five holders the caller may read, gives the number when the caller's own read reaches every row, and names up to three of the positions.
+  
+  Fix: remove the assignments, cancel the invitations and take the set out of those positions, then delete; or deactivate the item, which stops what it grants and keeps its holders. The upgrade guide entry is `delete-of-a-held-position-or-set-refused`.
+  
+  Renaming a held position still works, in this order: publish the new position with the old name in `renamedFrom`, then delete the old one. That delete is accepted when the rename takes every holder along, and they have moved when it answers. A person who already holds both positions, a pending invitation, or a new position in another package keeps the refusal, and a commit revert does not complete a rename. Deleting first and publishing the renamed position second no longer works while people hold the old one.
+  
+  In Setup, a refused delete of a position or a permission set now offers "Remove N and delete". It removes the assignments the administrator can read, each as that administrator's own write, and deletes again. It is not offered while a position hands the set out, or while the administrator can see a pending invitation to the position. When some cannot be removed, or are in another organization, the definition is kept and the dialog says so.
+  
+  Unchanged: resetting a customized item to the version its app ships, discarding a draft, uninstalling or upgrading an app, and moving an item into a package.
+  
+  In `@objectstack/core`, the subject `bindCatalogNameHolderReaders` readers are asked about gains an optional `removing`, and their answer an optional `positions` and `renamedTo`.
+- acf6297: feat(plugin-security)!: a new position or permission set starts with no holders; creating one under a name assignments still carry is refused
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered new-position-or-set-under-a-held-name-refused -->
+  
+  **BREAKING** accept-set narrowing of the metadata door, for creating a `position` or a `permission` item. A live save, a publish, and a version rollback that brings a deleted item back answer `409 RESOURCE_CONFLICT`, with nothing written, and a commit revert lists the item in its result's `failed` and reverts the others, while stored rows still carry the new item's name:
+  
+  - a position: any `sys_user_position` row that names it, in every organization, and any pending, unexpired invitation that would assign it on acceptance;
+  - a permission set: the `sys_user_permission_set` rows that would read the new set. A grant another package's set answers does not count, and neither does a position that names the set, so a position can still be declared before its sets.
+  
+  Installing the organization customization package's export writes its items through the same live save, so it stops at such an item and names it; the items before it stay published, as for any refused item.
+  
+  The refusal names up to five holders the caller may read, and gives the number when the caller's own read reaches every row. A draft is stored as before, and its publish verdict (the draft read's `_diagnostics`, the MCP draft tools) states the refusal, without a number, before anyone publishes.
+  
+  Fix: remove the assignments (each person's Positions or Permission Sets tab in Setup) and cancel the invitations, or choose another name. The upgrade guide entry is `new-position-or-set-under-a-held-name-refused`.
+  
+  Unchanged: editing an existing position or permission set, whoever holds it; installing (managed or as an editable copy), upgrading and uninstalling an app; moving an item into a package; and `os migrate organization-ownership`.
+  
+  The boot report of assignments and grants that resolve nowhere now advises removing them, or installing the package again.
+  
+  New in `@objectstack/core`: `bindCatalogNameHolderReaders(engine, readers)` and `catalogNameHolderReaderOf(engine, type)`, through which the plugin that owns the assignment tables supplies the count. The security plugin warns at boot when the metadata door reads another engine than the one it bound.
+- df50f34: fix(automation)!: a record-change run keeps the guest origin of the write that fired it
+  
+  Clause-②: yes (narrowing) — widened: the `'guest'` value of `RunIdentityContext.principalKind`, the optional `RunRecord.triggerOrigin` and `ExecutionLogEntry.trigger.metadata` members, and the read-only `sys_automation_run.trigger_origin` column; the guest value of the run-caller mark (`RunCallerGuest`, `RunCaller`, `runCallerGuest`, `isRunCallerGuest`, `@objectstack/core`)
+  Metadata-protocol: semantic
+  Skills-docs: follow-up owed — skills/objectstack-automation/SKILL.md (its `runAs` section: a `runAs: 'system'` record-change flow a guest's write fires stays inside that guest's organization before and after a human decision, and starts no `runAs: 'system'` child after one either); this change edits no `skills/**`
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key of any metadata schema is added, removed or re-shaped and no stored row is converted: the new members live on the server-set run context, the run record and the run log, and what moves is the organization boundary a runAs system record-change run fired by a guest's write is judged at, before and after a human decision; each fix is an author's choice made by hand -->
+  
+  **BREAKING** for an app whose record-change flow declared `runAs: 'system'` is fired by a guest's write (a public form submission, or a write through an anonymous door) and reads or writes records outside that guest's organization. No switch restores the old behaviour.
+  
+  - **The rule.** A record-change run started by a guest's write keeps the guest origin of that write, with the guest's organization facts, and keeps it through a pause and the resume after it. The run's own elevated steps are judged at the same organization boundary an elevated hook is judged at for that same write, before and after a human decision: after an approval or screen decision the decider is the run's attribution user and never widens that boundary. A run that a write of the run's elevated (`runAs: 'system'`) segments starts keeps the same guest origin and boundary; a segment that runs as its decider (`runAs: 'user'`) writes as the decider. On a walled tenancy posture a read returns only the guest's organization's records (none, for a guest with no organization), and a write naming another organization is refused with `PERMISSION_DENIED` (403). Elevation still lifts the guest's other business rules for those steps. The rule binds runs started on this version: a run already in flight at upgrade keeps the judgment it started with (operators may drain or cancel long-paused runs before upgrading).
+  - **Sub-flow and map steps.** Such a run is a guest-origin run at a `subflow` or `map` step: it starts no child declared `runAs: 'system'`, and the system mark never admits it, as before; it starts none after a human decision either, whoever decided.
+  - **The run shows its origin.** Run history carries `trigger.metadata.origin: 'guest'`, and the stored run row carries the new read-only `sys_automation_run.trigger_origin` column (`'guest'`, otherwise empty).
+  - **Reading the run-caller mark.** `runCallerOf` (`@objectstack/core`) can now answer the guest value, and a mark it cannot read answers as the guest with no organization facts.
+  - **Unchanged.** A member's write and a system write start their runs exactly as before.
+  - **Who moves, and the fix.** A guest-fired `runAs: 'system'` record-change flow that reads or writes another organization's records, before or after an approval or screen decision (including a record-change flow a write of its decided elevated segment fires): keep that work inside the guest's organization, or start it from a schedule. One that starts a sub-flow declared `runAs: 'system'` after an approval or screen decision: declare that sub-flow `runAs: 'user'`, so it runs as the decider.
+
+### Patch Changes
+
+- 764cedb: fix(plugin-security)!: an AI service account is refused a disabled package's set or position above the agent ceiling
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or public export changes, and no stored row is rewritten; what narrows is the grant door's answer to moving a disabled package's ceiling-breaching set or position onto an AI service account, a write with no rewritten form -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_permission_set` and `sys_user_position` write doors, for an AI service account holder only. No switch restores the old behaviour.
+  
+  The refusal that keeps a set above the agent ceiling off an AI service account (ADR-0151 D3) now judges a disabled package's sets and positions on their definitions, wherever the security catalog keeps them. The catalog serves none of a disabled package's items, so the refusal used to read such a set as absent. These writes, admitted before, are now refused with `400 VALIDATION_FAILED`, `invalid_value` at `permission_set` or `position`, naming the set and what in it breaches. Every definition a disabled package keeps under the name is judged, so where it keeps more than one, a breach in any of them refuses (where the catalog is read whole, the enabled package's answer reads only the one the catalog serves):
+  
+  - an update that moves a person's grant of a disabled package's set above the ceiling onto an AI service account;
+  - an update that moves a person's assignment of a disabled package's position binding such a set onto an AI service account;
+  - an insert or update giving an AI service account a position that is served (an enabled package's or the environment's) but binds a disabled package's set above the ceiling;
+  - any other update of a grant or assignment an AI service account already holds whose set or position is as above;
+  - a grant naming a set two packages hold, where the disabled holder's set breaches the ceiling (the refusal already judged every served holder of such a name).
+  
+  A disabled package's set grants nothing while the package is off, and the clamp at evaluation still holds once it is enabled again; what was missing is the loud answer at assignment. A person's grants, a set within the ceiling, a system write and a delete are judged as before. While the catalog cannot be read whole, a breach in any definition either of the catalog's readers (the engine registry and the metadata service) gives under the name, a served holder's or a disabled one's, refuses the write; only where nothing read breaches does this refusal let the write proceed, said at `warn`. These fault arms judge more than a read made whole does, so while a catalog read fails, a write the healthy read admits may be refused.
+- 312b9ef: fix(setup): first-run Setup wording — purpose empty states, the regrouped menu names, one page title
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Setup reads more plainly to a first-time administrator:
+  
+  - Business Units, Work Queues, Queue Members and Assignment Rules say what they are for when they are empty, in all 11 locales, instead of the generic "no data yet".
+  - Teams opens on the All view, not on a view sorted by the organization id.
+  - The API key's organization column reads Organization (所属组织) instead of Active Organization (当前组织): the organization is fixed when the key is created.
+  - In Chinese the unit field 量纲 reads 计量类别.
+  - Cloud Connection and Connect an AI Assistant no longer show their name twice. The pages carry a `description` instead of a `page:header` that repeated the page label; the console's page header draws the label and the description. The translation key for that line is now `pages.<page>.description` (it was `pages.<page>.subtitle`).
+  - The settings hub's Branding card reads 品牌外观 in Chinese, as its menu entry does.
+  - The Setup menu takes the names from the navigation regrouping. English: Position Members, Permission Set Grants, Sharing Details and Work Queues, with the former names kept as search words. The Work Queues and Sharing Details pages are headed by the same names. Chinese: 应用市场, 品牌外观 and 审批委派.
+  - The retired Approvals Inbox entry's translation keys are removed from every locale, and the id is recorded among the removed Setup entries.
+  
+  The Setup manual pages name the menu by the new labels.
+  
+  Nothing to migrate. An app that searched the menu for a former name still finds the entry.
+- e0e3004: perf(plugin-security): the first authenticated request after boot no longer looks up the anchor and baseline permission-set names on disk
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The security plugin now asks its permission-set catalog about the names every human request asks about (the `everyone` anchor, the built-in position names such as `org_member`, and the baseline sets such as `member_default` and `external_default`) once, when the kernel is ready. A metadata loader that reads files remembers what it found for a name only after its first look, and that first look waits on the disk once per file extension; it used to happen inside the first request's permission check. Which permission sets a caller gets is unchanged. A position name your stack declares itself is still looked up by the first request that holds it. If the boot-time lookup cannot complete, it is logged at `debug` and the first request looks the names up as before.
+- 704cf13: fix(security): a writer the read door refuses gets that one refusal from every by-id write
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A caller who holds an object's write grant but whose read is refused (a capability the object requires for a read and not for a write, ADR-0066 ⑤) now gets the read door's refusal from a by-id update or delete whatever the id names: its own row, another user's row, or an id naming no row, on every sharing model. Before, on a `private` or `public_read` object (update and delete) and on a `public_read_write` object (delete), its own row got the read door's `403 PERMISSION_DENIED` ("You do not have permission to perform this action…") while another user's row and a missing id got the record-level `403 PERMISSION_DENIED` ("You do not have access to this record…"), so only the caller's own row answered differently; an update on a `public_read_write` object already gave the read door's refusal for all three. The status and code are unchanged; the message and the served `details` object for another user's row and a missing id become the read refusal's own, the answer the caller's own row and its read already get. Who may write is unchanged.
+- 35b28d6: feat(plugin-auth): private calendar subscription links for calendar views (iCal feed)
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A member can now subscribe to a calendar view from Apple Calendar, Google Calendar or Outlook through a private link (#39920). The link is a read-only iCal (`.ics`) feed of that one view, read with the link owner's access on every refresh.
+  
+  - **The doors** (`@objectstack/plugin-auth`). `POST /api/v1/calendar-feeds` makes the signed-in member's link for one calendar view (`{ object, view, recordUrlBase? }`; an interactive session only, never an API key) and answers the raw link once. `POST /api/v1/calendar-feeds/:id/reset` replaces the secret, so the old link stops working at once. `DELETE /api/v1/calendar-feeds/:id` deletes it (the own-row delete door). `GET /api/v1/calendar-feeds/:token/calendar.ics` is the feed a calendar app polls: no session and no key, the token is the credential. Only `sha256(token)` is stored.
+  - **What the feed holds.** The view's records from three months back to twelve months ahead (at most 1000), mapped by the view's existing calendar settings (`startDateField`, `endDateField`, `titleField`, `allDayField`). A date field gives an all-day event; a date-time is written in UTC so each calendar app shows it in its own time zone. Each event's id is the record's, so an edit updates the event instead of duplicating it, and its description links back to the record. The view's filter is applied as it is now, and rows and fields the owner cannot read are not in the feed.
+  - **When a link stops working.** Every read judges the link again, and every link that does not serve answers the same `404 RESOURCE_NOT_FOUND`: a deleted or reset link, an owner who is banned (a directory deactivation bans) or no longer a member of the link's organization, a view that is gone or no longer a calendar view, and an organization that switched calendar subscriptions off.
+  - **The organization switch** (`@objectstack/service-settings`). A new tenant-scoped settings namespace `calendar_feeds` with one key, `enabled`, default on, under Setup → Login & Security → Calendar subscriptions. Off, no link of the organization serves and none can be made; on again, the links that were not deleted serve again.
+  - **The links list** (`@objectstack/platform-objects`). A new system object `sys_calendar_feed`, owner-only, listed under Account → Security → Calendar Subscriptions with Reset Link and Delete Link actions. Create, reset and delete are row writes, so the audit trail records each. Members get read on their own rows only (`@objectstack/plugin-security`).
+  - **Hosted kernels** (`@objectstack/runtime`, `@objectstack/spec`). The dispatcher's new `/calendar-feeds` domain forwards the four doors to the request kernel's `calendar-feeds` slot (`ICalendarFeedDoorsService.handleCalendarFeedDoor`), the bridge the personal-view and task doors use; the membership gate skips the `.ics` read only. `OwnDoorShape.method` now also accepts `GET`.
+  - **A password reset ends the links.** Every reset that ends an account's API keys deletes its calendar links too, in every organization: the self-service reset (its notice, `auth.password_reset_notice`, counts them in the new `calendarLinkCount` variable, `@objectstack/plugin-email`), the administrator's forced reset with revocation on (`revoked.calendarLinks` on the response, `revokedCalendarLinks` on the ledger row) `os user set-password` (`calendarLinksDeleted`) and the retirement of a development-seed account outside development mode (`calendarLinks` on each retired account). A password change keeps them. A deleted SSO provider's suspension of a user it left with no sign-in method deletes them too: the owner restores the suspended API keys after signing in again, and makes new links, since a deleted link cannot be restored. A link made or reset on an impersonation session is written naming the administrator (`impersonatedBy`) beside the member.
+  - A calendar link counts as a standing grant for the one-step invitation acceptance (`calendar_feed`), as an API key does, and the organization-ownership census lists the new object (`@objectstack/cli`).
+  
+  Nothing an author writes changes: the mapping reuses the calendar view's existing settings.
+- c65793f: fix(security): a Modify All holder can hand over a record they own but did not create
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  On a `private` or `public_read` object with an authored `update` policy and no declared `check`, a user with `modifyAllRecords` could edit a record they owned, but changing its owner answered `403` unless they had created it or the new record matched the policy. An ordinary owner with a transfer grant could do it. The holder now can too, for one record and in a filtered update, and the transfer `modifyAllRecords` implies is enough.
+  
+  Unchanged: a declared `check` still bounds every update. A record the holder does not own, a record they reach only by an `edit` share or a queue, a write made on another user's behalf, and delete all keep their answers.
+- 3660fd5: Clause-②: no
+  Metadata-protocol: none
+  
+  `POST /api/v1/meta/:type/:name/publish` and `GET /api/v1/meta/:type/:name/diff` now answer a type name such as `constructor`, `toString` or `__proto__` exactly as they answer any other unknown word: the publish answers `404 NO_DRAFT` instead of `503 SERVICE_UNAVAILABLE`, and the diff answers `200` with an empty diff instead of `500 INTERNAL_ERROR`. The metadata save, publish, delete, package and migration paths, the REST type normalizer, the database loader, the history snapshot, the upgrade impact report, `os lint` and the marketplace pair install now read the plural and singular type spelling maps by own key, and `getMetadataTypeRedactor` / `getMetadataTypeCarryForwardRetirement` read their built-in tables the same way. Nothing changes for a real type name or for any other word.
+- 1c9fff1: fix(plugin-security): the org-admin grant boot backfill reconciles every membership row, not the first 5,000
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On `kernel:ready`, the backfill that gives owners and admins their organization-administrator grant read one unordered window of 5,000 `sys_member` rows, and one window of the same size of each grant variant. On a deployment with more rows than that, owners and admins outside the window got no grant at boot, and grants outside it were never checked for an orphan; the closing log line still reported the pass as complete.
+  
+  Both reads now walk every row in pages ordered by `id`, yield to the event loop between pages, and stop with an error when a page hands back a row the walk has already read (a driver that ignores the bound), instead of looping. The order and the bound are left to the database, in its own collation. The per-pair reconcile is asked only about pairs whose grant can change (an owner or admin without the grant, a grant holder with no owner or admin membership, a holder of the superseded variant), so the boot no longer spends per-pair reads on pairs that are already right.
+  
+  `backfillOrgAdminGrants`'s `limit` option is now the size of each page (default 1,000); every row is read whatever it is. The summary keeps its shape. Rows written through the ObjectQL middleware were already reconciled when written, so this changes the outcome only for rows that reached `sys_member` some other way.
+- cafae93: fix(security): deleting a record clears the references to it on engine-owned tables
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Deleting a record clears every optional lookup that points at it (`deleteBehavior: 'set_null'`). When the referencing table was engine-owned (`managedBy: 'engine-owned'`, such as a delivery outbox), plugin-security's ADR-0103 write guard refused that clear as a member's write to an engine-owned table, so the whole delete answered 403 PERMISSION_DENIED as soon as one row referenced the record. The guard now admits the engine's own clear, and only it (ruling record 7879607008).
+  
+  - `@objectstack/objectql`: `OperationContext` gains an optional `referentialClear: { id, field }`. `update()` sets it only on the engine's own referential write (the delete walk's `set_null` clear, the recycle-bin restore's re-link), copied from the engine's module-private option. No caller, door or hook's `ctx.api` write can set it; the `__referentialFieldClear` context key that a hook's nested write inherits is not it.
+  - `@objectstack/plugin-security`: `assertEngineOwnedWriteAllowed` takes an optional fourth argument, the operation's `referentialClear` and patch, and admits a user-context write to an `engine-owned` object when it is that clear: an `update` whose patch writes the cleared lookup and nothing else (the row's own `id` aside). Every other user-context write to an engine-owned table is refused as before, an inherited context key, a wider patch, a delete or an insert included. `append-only` and `synced` tables keep refusing the clear, since their rows are never rewritten by a member's action. Field-level security and row-level security on the cleared row still apply, as #12597 left them.
+  
+  Nothing to migrate.
+- f013498: fix(security): a by-id write under a select policy that does not compile gets the record-level 403 for every id
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When a caller's select row-level policy cannot be compiled by the driver (its read answers `400 INVALID_FILTER`), a by-id update or delete now answers the record-level `403 PERMISSION_DENIED` ("You do not have access to this record…") whatever the id names: the caller's own row, another user's row, or an id naming no row, on every sharing model. Before, on a `private` or `public_read` object (update and delete) and on a `public_read_write` object (delete), the caller's own row got the read's `400 INVALID_FILTER` while another user's row and a missing id got the record-level 403, so only the caller's own row answered differently. Who may write is unchanged: every such write was refused before and is refused now. The policy itself is still reported by the read, which keeps answering `400 INVALID_FILTER`.
+- 83697e6: feat(auth): members delete the tasks and notes they own, through an own-row delete door
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A member can now delete a built-in task (`sys_task`) or note (`sys_note`) they own (`owner_id`: the creator unless the record was transferred), through two own-row delete doors that `AuthPlugin` mounts beside the personal-view door:
+  
+  - `DELETE /api/v1/work/tasks/:id`
+  - `DELETE /api/v1/work/notes/:id`
+  
+  The row is read as the caller first. A row the caller cannot read answers `404 RECORD_NOT_FOUND`; a row they can read but do not own, such as a task assigned to them, answers `403 PERMISSION_DENIED`; an AI agent is refused `403` even for a row its person owns. Nothing else changes: no permission set gains a delete bit, so the generic data delete keeps refusing members, and `member_default` stays read, create and edit on both objects.
+  
+  On a kernel with no `http.server` the runtime dispatcher's new `/work` domain forwards the two doors to the `task-notes` service slot (`ITaskNoteDoorsService.handleTaskNoteDoor`, new in `@objectstack/spec/contracts`), as the personal-view door is forwarded.
+  
+  The delete is permanent: platform objects do not enter the recycle bin, and the console's delete confirmation already says a platform record's delete cannot be undone. The console does not call these doors yet. `@objectstack/plugin-security` changes only its `member_default` comment, which now names the doors.
+- 69b329a: fix(plugin-auth, plugin-security): the boot passes that read a whole table read every row, not the first 5,000
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Two boot passes in `plugin-auth` read one window of 5,000 rows and acted only on it. The member-role pass, which rewrites non-canonical `sys_member.role` spellings such as `Owner`, left every row past the window unconverged on every boot, and its census described only the window. The move of the legacy organization "Require Multi-Factor Auth" column into the access policy left every flagged organization past the window unmoved. Without the move, those organizations' members were held only by the deployment's multi-factor level. Both passes now read every row in keyset pages ordered by `id`, through the shared `keysetWalk` from `@objectstack/types`.
+  
+  If a page does not advance (a driver that ignores the bound), the walk stops with a warning instead of looping. Each row read is acted on once, and the rest waits for the next boot. `canonicalizeStoredMemberRoles`'s `limit` option is now the size of each page (default 1,000).
+  
+  The org-admin grant boot backfill in `plugin-security` already walked every row. Its private copy of that walk is now `keysetWalk` too, so there is one seek loop to maintain. It still refuses a walk that cannot advance.
+  
+  The delegated-admin gate's two per-request reads of an organization's business units keep their 5,000-row bound on purpose. Each covers one organization's units (or one level of a subtree), and a short read narrows what the delegate may reach, so it fails closed. They now ask for an `id` order, so the bound always keeps the same rows.
+- dcd4901: fix(plugin-security)!: where a security catalog read fails, an AI service account is refused a set or position the metadata service serves above the agent ceiling
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or public export changes, and no stored row is rewritten; what narrows is the grant door's answer, while a security catalog read fails, to giving an AI service account a set or position above the agent ceiling that only the metadata service keeps, a write with no rewritten form -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_permission_set` and `sys_user_position` write doors, for an AI service account holder only and only while a security catalog read fails. No switch restores the old behaviour.
+  
+  Where a security catalog read fails and the name could not be placed, the refusal that keeps a set above the agent ceiling off an AI service account (ADR-0151 D3) judges every definition of the name either of the catalog's readers gives: the engine registry's, and now every one the kernel's metadata service keeps as well, served or disabled. These writes, admitted before with a `warn` that the catalog could not be read, are now refused with `400 VALIDATION_FAILED`, `invalid_value` at `permission_set` or `position`, naming the set (for a position: the position and each breaching set it binds) and what in it breaches:
+  
+  - a grant whose set reference cannot be read, where a served set of that name kept only by the metadata service breaches the ceiling;
+  - a grant naming a set two holders keep, where the catalog's list cannot be read whole and a served holder kept only by the metadata service breaches (at the write door, an update that keeps the name: a fresh grant of such a name with no package named is answered `409` by the catalog-name refusal first);
+  - an assignment of a position that was read, where a set it binds cannot be placed (its reference cannot be read, or two holders keep it and the list cannot be read whole) and a definition of that set the metadata service keeps breaches the ceiling;
+  - in each case above, a breach in a definition the metadata service keeps besides the registry's under the same name: a disabled package's item the registry also answered for, or a second body of a name the registry lists;
+  - an assignment whose position cannot be read by this refusal, where a served position of that name kept only by the metadata service binds a set above the ceiling. At the write door this is reached only when the agent ceiling refusal ahead of this one read the position: where that read fails, the write is answered `503` there, before and after this change.
+  
+  Where the catalog is read whole nothing moves: the set or position the catalog serves is the one judged. Where nothing read breaches, the write still proceeds, said at `warn`. A person's grants, a system write and a delete are judged as before, and the clamp at evaluation still holds whatever this door answers.
+- 43d8b41: feat(security): Setup's position page shows what holders of the position can do, per object, computed by the server
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A position's 能做什么 / "What they can do" tab in Setup now lists, for each object, whether its holders can read, create, edit, delete, export and transfer records, the record scope for viewing and for editing, and which permission sets each grant comes from. A 「包含全体成员的权限」 / "Include what every member has" checkbox adds the sets bound to everyone and the member baseline, marked as such.
+  
+  The numbers come from one new server read, so the page and the access overview that follows it cannot disagree:
+  
+  - **`ISecurityService.describePositionObjectAccess(position, { includeEveryone? }, context?)`** (optional member, `@objectstack/spec/contracts`, with the `PositionObjectAccess` types). It takes the position's sets in force exactly as `describePositionGrants` lists them, runs them through the one effective object-permission merge (`buildEffectiveObjectPermissions`, the map `/auth/me/permissions` serves), and reads the record depth and the per-set attribution from the permission evaluator, as `explain` does. Nothing in it is a second copy of an authorization rule, and nothing about who holds the position is read.
+  - **`GET /api/v1/security/positions/:name/object-access`**, closed query set `includeEveryone` (`true` / `false`; anything else is `400 VALIDATION_ERROR`). It admits only callers holding `studio.access`, the capability the Setup access pages already ask; anyone else, an organization administrator with `setup.access` alone included, is refused `403 PERMISSION_DENIED`, because the answer lists objects a caller's own registry read may withhold. It answers `501` when the security service lacks the member.
+  - **`client.security.describePositionObjectAccess(position, { includeEveryone })`** in `@objectstack/client`.
+  
+  A record scope no permission set declares reads 「按对象默认」 / "Object default": the object's own default record visibility decides. The department levels carry a note that they need the enterprise edition's hierarchy resolver.
+- a509018: feat(setup): permission sets get their own list and editor in Setup
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Setup → 访问 → 权限集 now opens a searchable list and a page for each set, in place of the generic list and Studio's matrix.
+  
+  - **List.** Each set shows its source, the positions that use it, how many people it reaches and how many hold it as a personal exception. Sets that hold system functions, view all or modify all, delete, transfer or export carry a 高权限 tag.
+  - **Set page.** It has tabs for object permissions (with record scopes and per-field limits), system functions, record access rules, app visibility and usage. An app's set is read-only and offers 新建相似, which saves an editable copy in the app's customization package (`<app>.custom`), where Studio's 另存为新权限集 puts it too. Your own sets are edited in place. One save bar covers every tab, says how many people the change reaches at once, and asks before you leave with unsaved changes.
+  - **High-privilege guard.** A set that 全体成员 or 访客 holds cannot be saved with something that audience may not have, and the bar says what to remove. Before, such a save went through and the runtime dropped the forbidden part with only a server warning.
+  - **Server.** `GET /meta/permission?include=usage` adds `_usedByPositions`, `_holderCount` and `_directHolderCount` to each set. The positions and people are counted where the authorization resolver counts them, and the counts are `null` for a caller who may not read who holds what. `ISecurityService.describePermissionSetUsage` is a new optional member. `@objectstack/spec/security` adds `highPrivilegeBitOf`, `anchorForbiddenBitOf` and `describeAnchorBit`, which return which bit made a set high privilege. The existing `describe…` functions still return the same English sentences.
+  - **Clone door.** `POST /security/permission-sets/:name/clone` accepts an optional `description` for the copy. An empty string leaves the copy with none.
+  
+  Studio's copy flow (objectstack#41215):
+  
+  - 另存为新权限集 asks for a description, so a copy no longer carries the source's description untranslated.
+  - The menu count now includes the items the customization package adds.
+  - An open customization package is named after its app, for example 「入门应用（定制）」.
+  - The lock and copy hints are rewritten for admins, without ADR numbers, HTTP statuses or key names.
+- da58113: feat(setup): personal exceptions on a permission set's usage tab
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A permission set's 使用情况 tab in Setup now lists 个人例外: the people the set is given to directly, not through a position, with the end date, the reason and who added it.
+  
+  - **给某个人单独开** gives the set to one person. An end date and a reason are both required, and a missing one is said in the dialog. A high-privilege set asks the admin to make sure it is needed.
+  - **补填到期** appears on an exception added earlier with no end date, which is marked. Nothing is cut off automatically.
+  - **提前结束** asks first, then ends the exception now. The record is kept with its end date, not deleted. Giving the same person the set again later replaces that ended record: it is deleted, because one grant per person and organization is a unique key, and the new record takes its place. An ended record the platform maintains is never replaced this way; that add is refused with a sentence.
+  - **Grants the platform maintains** (the first administrator's, the organization-administrator grants, seed data) are listed as 长期（系统授予）, offer no change and are not counted as exceptions. A grant reads as the platform's when it names no granter, or when it is an organization-administrator set whose reason carries the reconcile's marker (the marker typed on any other set is just text). A grant an administrator gave by hand before 18.0.0 may also name no granter; it reads as the platform's too. `@objectstack/spec/security` gains `isSystemPermissionSetGrant` and the `AUTO_ORG_ADMIN_GRANT_REASON_PREFIX` marker it reads; `@objectstack/plugin-security` still exports the marker.
+  - **Counts.** The personal-exception count Setup shows (`directHolderCount` of `describePermissionSetUsage`) now leaves those platform grants out. They still count in the people a set reaches.
+  - An admin who may add but not edit these rows (the organization administrator) keeps 给某个人单独开 and is told on the page that ending one or setting its end date needs the edit permission.
+  - An admin who may read but not write these rows sees the same list with every button gone and one line saying so. An admin who may not read them sees only the refusal.
+- 7a1efc8: feat(security): Setup's access overview shows, per object, who can use it and who sees its records by default
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A new Setup page, 访问总览 / "Access Overview", first under Access & Sharing, lists every object with the positions whose holders can read it (each with its people count), how many other people read it through a personal exception (「另有 N 人（个人例外）」), and its default record visibility, read-only. Objects no position reads are marked 「仅管理员」 / "Admins only" and have their own filter; what every member reads of the platform folds under 「另有 N 个系统对象」. 「按岗位查看」 and each position chip open that position's 能做什么 tab, with a crumb back to the overview, and 「查某个人能否访问」 opens the existing explain panel. The entry needs `studio.access`, as the positions directory does.
+  
+  The chips and counts come from one new server read, built on the computation behind the position page's tab, so a chip and the tab it opens cannot disagree:
+  
+  - **`ISecurityService.describeAccessOverview(context?)`** (optional member, `@objectstack/spec/contracts`, with the `AccessOverview` types). Each position's objects are `describePositionObjectAccess`'s `allowRead` rows for it. The holder counts are `describePositionGrants`' counts, served only to a caller who may read `sys_user_position`. The exception count covers people whose personal exceptions read the object while they hold none of its listed positions: the same hand-given grants the permission-set list's `directHolderCount` counts, by the same one rule (`isSystemPermissionSetGrant`), so a grant the platform maintains is in neither count. Members of the organization only, platform administrators and AI service accounts excluded, served only to a caller who may read `sys_user_permission_set`. Any count the caller may not see, or that could not be read whole, is `null`, never `0`.
+  - **`GET /api/v1/security/access-overview`**, with an empty closed query set. It admits only callers holding `studio.access`, as the per-position read does; anyone else, an organization administrator with `setup.access` alone included, is refused `403 PERMISSION_DENIED`. Each count is further served only to a caller who may read the rows it counts. It answers `501` when the security service lacks the member.
+  - **`client.security.describeAccessOverview()`** in `@objectstack/client`.
+  - **`describePermissionSetReach(ql, tenantId, { exceptionPeople: true })`** in `@objectstack/core` also answers, per person its `directHolders` counts who is a member, neither an AI service account nor a platform administrator, the positions they hold and the sets their personal exceptions confer, read for the whole organization in a fixed number of reads. The overview groups people by their exceptions and resolves each combination once.
+- b03a7df: feat(security): a position's 能做什么 tab shows field access and system functions
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Setup → positions → a position → 能做什么 (What they can do) now shows the two parts the approved mockup draws beside the per-object table:
+  
+  - **字段 (Fields) column.** For each object, how many fields a holder of the position is not served whole (「N 个受限」 / "N restricted"), or 全部 (All) when there are none. A field counts when it is hidden, served masked by its masking rule, or locked on an object the position can create or edit.
+  - **系统功能 (System functions) list.** Under the table, each capability the position's permission sets grant, with the sets it comes from. Sets that reach the position through everyone are marked, as in the 来自 (From) column.
+  
+  Both come from the server's per-position answer (`GET /api/v1/security/positions/:name/object-access`, `ISecurityService.describePositionObjectAccess`). The answer gains two fields, and nothing is removed:
+  
+  - `objects[].fields`: the object's fields a holder is not simply served by the object grant, as `{ field, read, editable }` sorted by field name. `read` is `readable`, `masked` (the key is served with its value replaced by the field's masking rule) or `hidden`. The states come from the compositions the access explanation's field layer reads, for a principal holding exactly these sets: the permission evaluator's field merge (row-blind) with per-field capability requirements folded in, the masking rules the read path serves, and computed fields withheld for reading a hidden or masked field on the same record. A computed field withheld only for what it reads through a reference is not reported: that depends on the reader's grants on the other object, which the access explanation reports for a named user. A field not listed follows the object grant.
+  - `capabilities`: the union of the sets' `systemPermissions` the evaluator reads, as `{ name, grantedBy }`.
+  
+  The new contract types are `PositionObjectAccessField` and `PositionCapabilityAccess` in `@objectstack/spec/contracts`. Who may read the answer is unchanged (`studio.access` holders and system callers), and authorization itself is unchanged.
+- 3e477bd: feat(setup): "Check if someone can access" answers in plain words, and explain reports three read-only fields it already computes
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  Setup's Access Overview now opens its own dialog for "Check if someone can access" instead of Studio's explain drawer. Pick a person, an object (by its label, grouped under its app), an operation (view, create, edit or delete) and optionally one record. The dialog says whether they can, which position and permission set the access comes from (or that it is a personal exception), and which records it reaches. When the answer is no, it says why. It shows no API name, no ADR id and no OWD jargon, in English or Chinese. Studio's explain drawer is unchanged.
+  
+  The dialog reads three new optional, read-only output fields on the explain response (`POST /api/v1/security/explain`). Each reports a value the engine already computed. No authorization path, no `allowed` verdict and no existing field changes:
+  
+  - `layers[].contributors[].source` on the `object_crud` and `vama_bypass` layers: `{ kind: 'position' | 'direct' | 'baseline' | 'external_baseline', position? }`. This is the channel the `via` string names, as structure, and it appears only where the engine established that channel. It is left out when the user's direct grants were not read (they could not be read, or the caller is an agent, guest or system principal whose context carries no split), when the position definitions could not be read, and when no channel the engine reads names the set (`via` is the bare `resolved`).
+  - `layers[].scope` on the `depth` layer: the effective record depth (`own` … `org`). It is present when the depth axis applies and the depth is one of the five canonical values.
+  - `layers[].owd` on the `owd_baseline` layer: `{ model, effect }`. `model` is the declared org-wide default, or `null` when the object declares none. `effect` is the baseline this principal meets for this operation.
+  
+  On the Access Overview page, a "View by position" entry whose label two positions share now names where each comes from. While the sidebar is collapsed, its expand button sits on the title row and no longer covers the title.
+- f63dcab: feat(setup): Access & Sharing opens Positions and Permission Sets directly; the Position Members, Permission Set Grants and directory-hub entries are gone
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Setup's Access & Sharing group now reads Access Overview, Positions, Permission Sets, Sharing Rules, Sharing Details (in Chinese 访问总览 / 岗位 / 权限集 / 共享规则 / 共享明细), as the approved phase-1 design draws it. Positions and Permission Sets open their lists directly, behind the same `studio.access` gate the directory had; the four-tile "Positions and Permissions" hub is no longer an entry, and capabilities are listed in Studio and on a permission set's system-functions tab only.
+  
+  The Position Members and Permission Set Grants entries are removed for every administrator, including one who holds `setup.access` but not `studio.access`. Who holds a position is that position's Members tab; who carries a permission set is the set's Usage tab, where a personal grant asks for an expiry and a reason. The old grants page, which asked for neither, no longer renders a grant control. Two generic paths still grant without them: the permission matrix editor at environment scope and the generic user-permission-set list; the server-side check for those is a later change.
+  
+  Old addresses keep working and replace the history entry, so Back does not loop:
+  
+  - `…/component/security/position-holders?position=NAME` opens NAME's Members tab; with no position, the positions list.
+  - `…/component/security/permission-set-assignment?set=NAME&package=PKG` opens NAME's Usage tab with `?package=` carried; with no set, the permission-set list.
+  - `…/component/security/access-directory` opens the positions list.
+  
+  Studio's link from a position or a permission set to its people in Setup now opens the Members or Usage tab directly. The removed navigation ids (`nav_access_directory`, `nav_position_holders`, `nav_permission_set_assignment`) are tombstoned in the Setup translation bundles; the new ones are `nav_access_positions` and `nav_access_permission_sets`.
+  
+  App Studio's access refusal now sends the reader to Setup → Access & Sharing → Permission Sets (each language in its own words: 系统设置 → 权限与共享 → 权限集, …) instead of the removed grants entry. The Setup app's guides (access, go-live) and the permissions docs name the Positions and Permission Sets entries, and the position's Members tab or the set's Usage tab, where they named the removed entries.
+- c37597b: feat(data)!: batch upsert matches rows by the request's `matchFields`; the unread `records[].externalId` is retired
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered batch-record-external-id-retired -->
+  
+  **BREAKING** `POST /data/:object/batch` refuses a row that carries `externalId` (`400`, at `records[N].externalId`, naming `matchFields`). The key was accepted and never read: an `upsert` row without an `id` was always created, so a sync sending the same row twice made two records.
+  
+  **FROM → TO.** `{ "operation": "upsert", "records": [{ "externalId": "INV-0042", "data": { … } }] }` → `{ "operation": "upsert", "matchFields": ["erp_ref"], "records": [{ "data": { "erp_ref": "INV-0042", … } }] }`. Fix: delete the per-row key, name the field that identifies the record once on the request, and carry that field's value in each row's `data`.
+  
+  What `matchFields` does. A batch `upsert` with `matchFields` (the import door's shape: one list of fields forming a key, or a list of such lists tried in order) looks each row up by its key values, in the caller's organization and with the caller's own read access, inside the batch's transaction when `options.atomic` is set. One visible match is updated, no match is created; the create or the update is the engine's ordinary `insert` / `update` as the caller, so create and edit permission, field security and validation judge it as on the single-record routes, and the row's result is what that write returned. The match rule is the import's, now one shared module in `@objectstack/core` (`matchKeySetsOf`, `keySetOf`, `matchScopeOf`, `findExisting`, `rowsSharingKey`, `multiValueMatchKeyRefusal`, `matchRowRefusal`), and the import's behaviour is unchanged. In the batch, a row matching more than one visible record fails `409 AMBIGUOUS_MATCH`; rows of one request sharing a key fail `DUPLICATE_MATCH_KEY` and none of them is written (under `continueOnError` each fails; otherwise the first fails, naming the others, and the run stops); a row with an empty key fails `BLANK_MATCH_KEY`, with one key set as well, where the import creates such a row. Each key set must be declared unique on the object (a field with `unique` set, or exactly the fields of a unique index, in any order), or the request is refused `400 INVALID_REQUEST` before any row is written; the import does not require this, so a retried row can never create a second record. Matching needs read access to the object: a caller without it gets one `403 PERMISSION_DENIED` for the request, before the key is checked against the object and before any row runs, and nothing is written. The request is refused `400` when `matchFields` comes with any other operation, is empty, names a field the object does not declare or a field holding several values, and a row carrying both `matchFields` and an `id` is refused. An `upsert` without `matchFields` is keyed by `id` exactly as before.
+  
+  `MatchFieldsSchema` (and its type `MatchFields`) is exported from `@objectstack/spec/api`; `ImportRequestSchema.matchFields` reads the same schema, unchanged in shape.
+  
+  `@objectstack/skills`: `objectstack-api`'s derived-`upsert` sentence now names `/batch` `upsert` keyed by `matchFields`, where it said to query by the external ID and then create or update.
+  
+  `@objectstack/plugin-security` and `@objectstack/rest`: tests only. `plugin-security` gains the batch upsert's permission, row-level and field-level pins on a real engine; `rest`'s canonical-query pin follows the import's lookup, now built by the shared match rule. Nothing they ship changes.
+- 099fb6a: feat(setup): "Check if someone can access" offers Export, and a personal exception shows when it ends
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  
+  Setup's "Check if someone can access" dialog now offers a fifth operation, Export (导出), after Delete. A personal exception in the answer now says when it ends: 「个人例外（至 2027-01-15）」, or 「个人例外（长期）」 when the grant has no end date. The day is the grant's last day in the organization's calendar, as the permission set's personal-exceptions list shows it.
+  
+  The explain response (`POST /api/v1/security/explain`) gains one optional, read-only output field, `layers[].contributors[].source.until`, on a `direct` source only. It is the end (`valid_until`, the exclusive bound, as an ISO-8601 instant) of the user's own window-active grant rows that confer the set in the organization explained, counted as the resolver counts them. When several rows confer the set, it is the latest end, and it is `null` when any of those rows is open-ended. It is left out when the engine did not read the user's grant rows (a principal explaining itself), could not read a bound from them, or holds the set through no row of that organization (the Default Organization's platform-standing anchor). No authorization path, no `allowed` verdict and no existing field changes.
+  
+  `client.security.explain` now types `operation` as the spec's `ExplainOperation`, so `export` type-checks. The server already accepted it.
+- 98b8f4f: feat(objectql): a by-id update can be made conditional on the values the caller read (`expect`, compare-and-set)
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `IDataEngine.update` takes a new in-process option on a by-id update, `expect: { <field>: <value as read> }` (`UpdatePreconditionOptions` in `@objectstack/spec/contracts`). The write lands only if the stored record still holds those values, and the comparison is in the driver's own UPDATE statement, so an edit that lands between your read and your write is not overwritten, to the grain of the values you compare (an instant compares at 1 ms, below):
+  
+  ```ts
+  const row = await engine.findOne('account', { where: { id } }, { context });
+  // … work that takes a while …
+  await engine.update('account', { id, summary }, { context, expect: { updated_at: row.updated_at } });
+  ```
+  
+  - A match writes as any by-id update does: hooks, field security, read-only strips, `strictReadonlyWrites`, validation, formulas and the event are unchanged.
+  - No match writes nothing, runs no `after*` hook and throws `409 CONCURRENT_UPDATE` (`ConcurrentUpdateError`, branch on `code`), the code the data door's `expectedVersion` already answers. Its message reads "The record changed since it was read". Read the record again and decide whether to retry.
+  - Pass the value an engine read returned. Each key must be a stored field the object declares (or `id`, `created_at`, `updated_at`), and each value a string, finite number, boolean or `null` (stored empty). An empty `expect`, an operator, an array, a `Date` (pass its `toISOString()`), `undefined`, an undeclared field, a `formula` field, or `expect` on a `where` / `multi` update is refused before anything runs.
+  - An instant compares at 1 ms. On a `datetime` field and on `created_at` / `updated_at` the value is the ISO string a read returned (or epoch milliseconds), and it matches any stored value in that millisecond. PostgreSQL stores microseconds and a read presents milliseconds, so this is what makes `expect: { updated_at }` match there at all. Two writes inside one millisecond can leave `updated_at` reading the same; compare another field as well when that matters.
+  - `expect` is judged like a filter: a non-system caller cannot compare a `secret` or `password` field (`400 INVALID_FIELD` at `expect`), and with `@objectstack/plugin-security` mounted a field the caller cannot read is refused `403`, as a `where` on it is.
+  - In-process only, like `strictReadonlyWrites`: it is not part of the serializable `EngineUpdateOptionsSchema`, and no REST body can set it. A driver without a conditional `updateMany` writes unconditionally and logs a warning once, so the protection is only as strong as the driver under the object.
+  
+  Nothing changes for an update that does not pass `expect`.
+- d0154d5: fix(security)!: a legacy `namespace__name` object is judged by its own name
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  The authorization middleware judges an operation under the object's name, the identity a permission set grants, never under its storage name (ADR-0129 D1). The engine hands the middleware chain an object's table, and for an object in the legacy `namespace__name` form the table drops the namespace: `crm__account` arrives as `account`, which no permission set names. A member whose permission set grants such an object by name was refused `PERMISSION_DENIED` on every engine door (`find`, `findOne`, `count`, `aggregate`, `insert`, `update`, `delete`); those operations are now judged under the name, so the grant opens them. A member whose sets do not grant the object is refused as before. An object whose name is its table is judged as before, unless a legacy-named object resolves to the same storage name: the registry then answers the first object registered under that storage name (`resolveObjectKey`), and the operation is judged under that object's name.
+  
+  **BREAKING**: a permission set must key a legacy-named object by its registered name; a set keyed by the object's storage name no longer applies to it, in either direction. Neither its granting entries nor its limiting entries are read for the object: an explicit entry that narrows a `'*'` entry, a field rule, a row-level policy and a field edit lock keyed by the storage name all stop applying. Fix: author those entries under the registered name (`crm__account`, not `account`).
+  
+  <!-- adr-0087: not-required (no-migration-prescription) a runtime judgement of which name a permission set entry applies under; no authorable key, export or stored shape changes -->
+- a77f7aa: fix(mcp): a record read refused by field-level security no longer tells the agent the data "is not recorded", and the aggregate field refusal carries a `userMessage`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  What widens: (a) `@objectstack/spec` `BUILTIN_OPERATION_MESSAGES` gains `aggregate_field_not_readable` (en / zh-CN / ja-JP / es-ES); (b) an MCP record-read refusal answered 403 may now carry the existing `withheldFields` / `withheldFieldsNote` members. Dropping `notRecorded` / `ifNotRecorded` from 403 refusals is not a narrowing: it corrects a false statement (an FLS-hidden field reported as "not recorded"), and removes no capability a caller could rely on.
+  
+  Before, a member whose `salary` field is hidden by field-level security asked `aggregate_records` for `sum(salary)`, or `query_records` to filter or sort on it. The call was refused `403 PERMISSION_DENIED`, as it should be. But the refusal also carried `notRecorded` and an `ifNotRecorded` sentence telling the agent to say the data is not recorded. The data is recorded; this person may not read it.
+  
+  - **`query_records`, `aggregate_records`, `get_record`, `get_record_context` (`@objectstack/mcp`).** A refusal the data door answers `403` never carries `notRecorded` / `ifNotRecorded`: a permission refusal says nothing about what is recorded. When such a refusal names a field the caller's own schema lists but may not read (a caller exempt from schema masking, such as the built-in administrator), the refusal names it in `withheldFields`, the read path's member, with a `withheldFieldsNote` that says to call it not visible, never not recorded. A field removed from the caller's schema is still named nowhere. A refusal that is not a `403` (`INVALID_FIELD`, `OBJECT_NOT_FOUND`) carries `notRecorded` as before.
+  - **The aggregate refusal (`@objectstack/plugin-security`, and the analytics, approvals and audit gates that answer in its words).** "Field read denied: not permitted to aggregate" now carries a `userMessage` in the caller's language, as the filter and sort refusal already did. The sentence is the new catalog key `aggregate_field_not_readable` (`@objectstack/spec`, en / zh-CN / ja-JP / es-ES), and it names no field. Code, status and `message` are unchanged.
+  
+  `content/docs/ai/connect-mcp.mdx` now states the one exception to "`describe_object` lists only the fields the caller can read": a caller holding `manage_metadata`, `studio.access` or `setup.access` is served the whole definition on `describe_object` and `GET /api/v1/meta/object/:name` alike (ADR-0106 D4), while their own field permission still decides what they read.
+- 2eeb90a: feat(plugin-security): the access upgrade report names package-shipped permission sets above the AI ceiling that an AI service account holds
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A package upgrade can bring a permission set it ships over the AI agent ceiling (View All, Modify All, View All Fields, the destructive class, a system permission or an admin scope) while an AI service account holds that set, directly or through a position. The upgrade is not refused and not held for confirmation; the clamp at evaluation still keeps those items from the account. The access upgrade report run at startup now reports it as a seventh finding class, `agentCeilingClamps`: each entry names the set, its package, the clamped items, the AI service accounts holding it (and how), and the remedy (`readScope: 'org'` on the object, which the clamp keeps). The class appears in the startup log, in the `security.access_upgrade` notification to administrators (one listed item per set, in every language the package ships, and a new `counts.agentCeilingClamps` variable), and in that notification's event under Setup, Notifications, Notification Events.
+  
+  The marketplace door's pre-write access check (`security.accessUpgradeCheck`) does not read this class, so an upgrade is never refused on it. `AccessUpgradeReport` gains the `agentCeilingClamps` member; `accessUpgradeDelta` takes a report without it and always answers it empty.
+- 3e8be7e: feat: the package upgrade plan names the incoming permission sets above the AI ceiling that an AI service account holds
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Before an upgrade installs, its plan now says which permission sets the incoming version ships that carry what the AI agent ceiling clears (View All, Modify All, View All Fields, the destructive class, a system permission or an admin scope) while an AI service account holds the set today, directly or through a position. Each entry names the set, its package, the items the ceiling clears, the AI service accounts (and how they hold it) and the remedy: set the object's `readScope` to `'org'` for the set, which the ceiling keeps. It is advice only: the upgrade is never refused or held for it, and the ceiling is still applied when the accounts are evaluated. After the upgrade, the access upgrade report run at startup reports the same finding.
+  
+  - `@objectstack/plugin-security` registers the reading as the `security.agentCeilingPlan` service. It uses the same ceiling check and the same AI holder read as the startup report.
+  - `@objectstack/objectql`: the `manifest` service's `planUpgrade` asks that service when a plan is requested. Its answer's `environment` gains an optional `agentCeilingClamps` member. The member is absent when the runtime has no such service. It is `null` when the holders could not be read, so a failed read never looks like "no AI account holds it".
+  - `@objectstack/cli`: `os package install --dry-run` and `os deploy` print the class under "Permission sets above the AI ceiling that AI service accounts hold". When the holders could not be read, they print that instead.
+- 3a42e75: fix(security,console): a refused permission-set save reads in the admin's language and names the object by its translated label
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  When an administrator saves a permission set that an AI service account holds with View All, Modify All or another item above the agent ceiling, the save is refused. Before, the Setup and Studio access editors showed the refusal's English diagnostic sentence even when the server had sent the sentence in the administrator's language, and that sentence named each object by its base label (for example "Case" where the object reads 工单 in Chinese).
+  
+  The editors now show the refusal's `userMessage` when the server sent one, and fall back to the diagnostic message otherwise. The metadata client keeps a refusal's `userMessage` on the error it throws (`MetadataError.userMessage`), from both the dispatcher's envelope and the REST door's flat body. The agent-ceiling refusal, on the permission-set door and on the adjustment door of an app's set, names each object by its label in the request's locale, read through the deployment's translations as the metadata route reads them, and falls back to the declared label. An English label reads as before; the English save bar now shows the gate's English `userMessage` too, in place of the diagnostic that names the item key and the account id. Nothing to migrate.
+  
+  Published faces widen, all optional: `MetadataError` (exported from `@object-ui/data-objectstack`) gains the member `userMessage`, and `agentHeldPermissionSetEditGate` and `registerPermissionSetSaveGates` (exported from `@objectstack/plugin-security`) each gain the optional parameter `labelsIn`, a translator for object labels. Callers that pass nothing read as before.
+- 6d3fb10: fix(plugin-security): the access notice names adjustments, not an upgrade, when no app was upgraded since they were written, and names each adjusted item by its label
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The access notice an administrator receives at startup said a package upgrade renamed, removed or collided with something, even when its only findings were the administrator's own access adjustments and no app had been upgraded since they were made. When every adjustment row records the app version it was written on (`basedOn`) and that version is the one installed, the notice now uses its own title and opening (`securityAccessAdjustmentNotice*`, in every locale). The findings, their classes, what they ask and the notification's digest are unchanged.
+  
+  Each adjustment line now names the permission set, position or object by its label in the recipient's language: a set or position by its translation key (`permissions.NAME.label` / `positions.NAME.label`) with the app's authored label as the fallback, and an object by its label param. The upgrade plan (`os package install --dry-run`) keeps API names.
+  
+  An object extension's `basedOn` now survives registration: `objectExtensionContribution` carries it, so `getObjectExtensionsOf` returns it, and a pair whose object default visibility was set on the installed version gets the adjustment wording too. The served object does not carry `basedOn`.
+- 3a2af41: fix(security): "check a person's access" names the permission set whose row rule narrows the records, instead of saying everyone can see and edit them by default
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The explain answer's `rls` layer now lists, as `permission_set` contributors, the held sets whose own row-level-security policies narrow a read or export. They are read from the same policy collection the read door compiles its row filter from. The field was already in the contract and was always empty before. A narrowing no held set authored (the tenant wall alone, or an object's declared default row scope) names no set. A View All bypass and write questions name none.
+  
+  Setup → Access overview → "check a person's access" uses those contributors for the object-level "which records" line. A member whose set hides other people's tasks now reads 「能查看哪些记录：只有权限集「示例贡献者」的行级规则放行的记录。」 instead of 「按默认：所有人都能看和改」. An answer with no such contributor reads as before.
+- d866687: feat(security): the access upgrade notice says an adjustment's cell and values in Setup's words, per recipient
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A keyed notification's params (`EmitInput.keyedText.params`) take a keyed-sentence param, `{ key, params, fallback }`: a catalog sentence with holes of its own, rendered in each recipient's language with its own params, else `fallback`. It is taken as a top-level param and as a list item's param. It is one level deep: its params fill a hole by themselves (text, `{ key }`, or a typed label param), never a sentence or a list. `emit()` refuses a malformed one before writing anything, and a stored row holding one is delivered as its literal. The new type is exported as `NotificationSentenceParam`, and `NotificationScalarParam` widens to include it.
+  
+  `@objectstack/plugin-security`'s translation bundle carries the access vocabulary in its `messages` group, in all eleven locales: the operation words, the allowed / record-scope / app-visibility values, the default-visibility values, and one cell sentence per kind of cell. The `en` and `zh-CN` words are Setup's permission-set and upgrade-notice words. The access upgrade notice composes each adjustment's cell (for example `Deal × Create`, `Deal.Amount × Readable`, `permission set “Auditor”`, `default visibility`) and its values (`Allowed`, `Only the owner`, `Whole organization`) from them, per recipient, in place of the cell address and the stored value. A value the cell does not take is still said as stored. The plan's sentence (`os package install --dry-run`) keeps addresses and stored values.
+  
+  After a real upgrade whose only findings are access adjustments, the notice's opening now says the adjustments differ from the upgraded app or no longer apply, not that the upgrade renamed, removed or collided with an item. The notification topic's label and description no longer frame every notice as an upgrade's.
+- d6f762b: feat(messaging): typed permission-set, position and field label params in keyed notification text
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A keyed notification's params (`EmitInput.keyedText.params`) take three more typed label params beside `{ object, fallback }`: `{ permissionSet, fallback }`, `{ position, fallback }` and `{ object, field, fallback }`. Each is resolved for each recipient, and for each inbox reader, the way the metadata routes serve the item: a permission set by `translatePermissionSet` and a position by `translatePosition` over the authored label the producer passes as `fallback`; a field by `translateObject` over the object's served field and its packaged base. The resolve options are the object label param's (the recipient's negotiated locale, the declared fallback chain, the declared `sourceLocale` else `defaultLocale`), so a reader in the deployment's source locale reads the authored label. A `{ key }` param read through `t()` gave that reader the default locale's row instead. Each shape is closed, and `emit()` refuses a malformed one before writing anything. A `{ key }` param keeps its `t()` reading, so rows stored earlier render as before. The new types are exported as `NotificationPermissionSetLabelParam`, `NotificationPositionLabelParam` and `NotificationFieldLabelParam`.
+  
+  The access upgrade notice uses them. An adjusted permission set or position is now named by its typed label param, no longer by a `{ key }` param. The same goes for the set an app adds to an adjusted position and for the position or field a rename leads to. Each resolves over the label the app declares. The plan's sentence (`os package install --dry-run`) still uses API names. The cell and the values are not reworded yet.
+- 88c82ed: fix(plugin-security)!: a new permission-set grant whose end date has already passed is refused
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or public export changes, and no stored row is rewritten; what narrows is the data door's answer to creating a sys_user_permission_set row that could never grant anything -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_permission_set` write doors, for a create by a person or an API caller. No switch restores the old behaviour.
+  
+  Creating a direct grant (`POST /data/sys_user_permission_set`, a `create` in `POST /batch`, an MCP tool, a flow run as its user) with a `valid_until` at or before the current time used to answer 201 and store a grant that gave no access. It now answers `400 VALIDATION_FAILED` with `invalid_value` at `valid_until`, in the caller's language, and nothing is stored.
+  
+  Unchanged: a grant with no `valid_until` never expires; updating a stored grant's `valid_until` to now or earlier still ends it; system writes (seed data, the platform's own reconcilers) store the window they are given; rows already stored are not touched.
+  
+  Fix: send a later `valid_until`, or leave it out for a grant with no end date. To end an existing grant, update its row instead of creating a new one.
+- e1f47ae: fix(security): after an app upgrade, access adjustments the app did not touch are no longer reported as something the upgrade changed
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An administrator who added a permission set to an app's position, or a permission to an app's set, saw it reported as "wider" after every upgrade, even when the new version did not touch that position or set. The real changes were hidden among them.
+  
+  - **Upgrade dry run** (`os package install --dry-run`, `os deploy --dry-run`): adjustments the upgrade leaves as they are stay listed, in a group of their own that asks for no acknowledgement and no longer says "the app's value becomes". Only new or changed ones are under "need your acknowledgement", as the real install already asked.
+  - **Setup → Upgrade Notices**, and the banners that read it, leave out an adjustment the app's upgrades did not touch. A change nobody has dealt with stays listed through later upgrades. An app upgraded before this release, or not through the runtime's install door, has no record of what changed, so everything is listed there as before.
+  
+  New, all optional: `unchanged` on a finding of the upgrade plan, of the install door's `accessAdjustments` and of `GET /security/access-adjustment-findings`; `basedOn` and `installedVersion` beside it on the install door's. `@objectstack/core` exports `classifyAccessUpgradeAdjustments`, `accessAdjustmentsToAcknowledge` and the type `AccessUpgradeSides`.
+- 77af6ee: perf(security): the access overview and the permission-set list ask the database fewer questions, and say where their time goes
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `GET /api/v1/security/access-overview` read the activation ledger once for every position, one after the other, so its time grew with the number of positions. It now reads the ledger once for all of them. The read behind "who may act on this object" (`ISecurityService.describeObjectAccess`) had the same loop and has the same fix.
+  
+  The organization-wide position-assignment reads behind the overview, `GET /api/v1/meta/permission?include=usage` and `GET /api/v1/meta/position?include=grants` now name the columns they use. They no longer look up each holder's name for a record title nobody reads, which saves one more statement each.
+  
+  The answers are unchanged, and a read that fails still refuses the whole answer.
+  
+  Both reads now report one `Server-Timing` member per step, when the request's timing is collected: `access-catalog`, `access-holders`, `access-sets`, `access-objects` and `access-exceptions` for the overview; `usage-reach` and `usage-adjustments` for the permission-set list.
+- 0cb15ae: feat(marketplace): the access findings of an upgrade are said in the reader's language
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An administrator who upgrades a package from the Marketplace now reads its access findings in their own language: the sentence the notice after an upgrade gives, in each of the ten languages the platform ships beside English, with the app's translated labels. Before, the confirm dialog listed them in English for everyone. `POST /api/v1/marketplace/install-local` takes the language from the request's `Accept-Language`, which the Console already sends.
+  
+  An English reader, a request that names no language and one that names a language with no pack get the English wording, unchanged. So does `os package install`, which names none.
+  
+  The token that acknowledges the findings (`findingSet`, sent back as `confirmAccessUpgrade`) does not depend on the language.
+  
+  `security.accessUpgradeCheck` takes an optional `locale` and then says each finding in `describe`; `describeAccessFindings` keeps a sentence it is given. `POST /api/v1/cloud-connection/install` forwards the reader's `Accept-Language` to the control plane.
+- 863ee04: fix(metadata-protocol): requests holding one record version no longer all succeed; one writes and the rest get `409 CONCURRENT_UPDATE`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `PATCH` and `DELETE` of a record with `If-Match` / `expectedVersion` compared the version in a read and then wrote without a condition. Requests arriving together all passed the read, so each save replaced the one before it and every caller got `200`; a `DELETE` arriving with a `PATCH` removed the edit it had never seen. The version is now compared in the write itself. One request succeeds. The others get the `409` this door already documents, with `currentVersion` and `currentRecord`, or `404` when the winner deleted the record. Requests that send no version are unchanged.
+  
+  In-process, a by-id `engine.delete` takes the optional `expect` that a by-id `engine.update` has: `engine.delete('account', { where: { id }, context, expect: { updated_at: row.updated_at } })` deletes the row only if it still holds the values read, and throws `409 CONCURRENT_UPDATE` otherwise. An `IDataEngine` implementation that cannot honour it must refuse it, never ignore it. The type is `DeletePreconditionOptions` (`@objectstack/spec/contracts`).
+  
+  A caller whose field permissions hide `updated_at` keeps the read-only check, as does a record whose `updated_at` names no instant and an external object that does not map the remote `updated_at`.
+  
+  A by-id `engine.update` with `expect` whose every key is dropped as read-only now writes nothing, as the same update without `expect` already did. It used to move `updated_at` and run the `afterUpdate` hooks. A stale `expect` on it is still refused with `409`.
+- 3e5f0cd: fix(objectql,plugin-security,driver-sql): a create or an update on an imported table writes only the columns and the kind of key the table has
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  An object bound to an external datasource (`external`) carries the platform's injected `created_at`, `updated_at`, `created_by`, `updated_by` and `owner_id` in its registered schema, and its remote table has none of them unless its author says so. The audit stamps and the owner stamp wrote them anyway, so with both write opt-ins on, every create and every update of such a table named a column the database does not have and answered `503`.
+  
+  - **Stamps.** On an external object, each of these columns is stamped only where the object's `fields` declare it or an `external.columnMap` entry names a remote column for it. A table the platform makes is stamped as before.
+  - **Keys, on SQL Server and Oracle.** A row created without an `id` gets one its key column can hold: a uuid for a `uniqueidentifier` or `RAW(16)` key, and the number the database makes (an identity, a sequence default, a trigger) for a numeric key, which the create answers. A text key keeps the platform's id. The driver reads the key column's type from the database's catalog once per table, the first time a row arrives without an `id`.
+  
+  One effect to know about: a remote table that happens to have an `updated_at` (or another of the five) which the object neither declares nor maps used to be written by accident, and is not any more. Declare the field, or map the column to it, to keep it stamped. A plugin driver's `update` likewise receives `updated_at` and `updated_by` only for an object that declares or maps them.
+  
+  Who may read, edit or delete a row is unchanged. An external object with no owner column has no provable owner, and ownership admits nobody to its rows, as before.
+- 0fd3ee7: fix(setup): a permission set given with Create User or Add SSO users is no longer shown as missing an end date
+  
+  Clause-②: yes (widening) — `sys_user_permission_set` serves one more read-only column, `granted_at_account_creation`
+  Metadata-protocol: none
+  
+  A permission set's personal exceptions in Setup marked every grant with no end date the same way: a warning color and **Add an end date**. That included the permission sets a new account starts with, which have no end date by design.
+  
+  - The server now records those grants in `granted_at_account_creation` on `sys_user_permission_set`. Only the platform writes it: a value sent by a caller is not stored, and moving the grant to another user or permission set clears it.
+  - Setup shows such a grant as "Long-term · given when the account was created", with no warning and no prompt. **End early** is still offered, and the grant still counts as an exception. A grant that is missing its end date keeps the warning and the prompt.
+  
+  Grants made by Create User or Add SSO users before this release carry no record of where they came from, so they keep the prompt.
+- e081648: fix(plugin-security): the upgrade notice reports a moved navigation entry once, and only when it lost its group in the app it was added to
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When an environment has its own app with the same name as a shipped app, and another package adds navigation entries to the shipped app, the notice sent to administrators after an upgrade could be wrong in two ways. It listed the same moved entry twice. It also said that an entry's group no longer exists when only the environment's own app lacked that group and the shipped app still had it.
+  
+  The notice now looks at the app the entry was added to: the app of that name in the adding package itself or in the packages it declares as dependencies, otherwise the app of that name that a package ships. An app of the same name in another package no longer adds a line or changes the count. If two installed packages ship an app of that name and the adding package declares neither as a dependency, the entry was added to both apps, and one line is listed when either of them has no such group.
+  
+  Where entries appear in the navigation does not change.
+- 644ebcb: Clause-②: no
+  Metadata-protocol: none
+  
+  The access upgrade notice (`security.access_upgrade`) is now in the reader's language and lists what to do.
+  
+  After an upgrade that renamed, removed or collided with a permission set, position, sharing rule or capability the organization's access settings name, the administrators' notification now lists each finding itself with the step it suggests: a switched-off item that may be active again under a new name, a switch that covers nothing, a stored sharing rule that shadows a declared one, a permission set or sharing rule that names a missing object, field or capability, and a permission set that lacks a field restriction a package-shipped set now has. Its title and body are keyed text, rendered per recipient in their language from `@objectstack/plugin-security`'s own catalog (all eleven shipped locales). When nothing in it needs the administrator's action, it says so. It no longer points to a server log line; it names the Setup page that holds the full findings (Setup › Notifications › Notification Events, in each language's own labels). The payload's `counts` and `findings` and the notification's dedup key are unchanged, and the server log still carries every finding for the operator.
+- 32cf777: Clause-②: no
+  Metadata-protocol: none
+  
+  Two administrator-facing messages are now in the reader's language and say what to do.
+  
+  - **Reassigning a request to its submitter.** When an administrator reassigns a pending approval to the person who submitted it, and the step sets `excludeSubmitter` or the reassignment goes through the administrator override, the refusal now carries a `userMessage` in the caller's language (en, zh-CN, ja-JP, es-ES and the other shipped locales). It names the submitter by display name instead of a user id, says why, and asks for someone else. The `VALIDATION_FAILED` code, the 400 status and the English `error` text are unchanged.
+  - **The upgrade-impact notice.** The notification raised after an upgrade (`system.upgrade_impact`) now lists each affected item itself: what kind, which item, what changed, and the suggested step. Its title and body are keyed text, rendered per recipient in their language from `@objectstack/plugin-security`'s own catalog, and the body no longer points to server log lines. When nothing in it needs the administrator's action, it says so. The payload's `counts` and `findings` are unchanged, and the server log still carries every finding for the operator.
+- a775911: feat(security, runtime): answer "who may do what on this object" in one read, on the security service and the MCP authoring door
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `ISecurityService` gains an optional `describeObjectAccess(object, context)`. For one object it lists every permission set in force that grants at least one verb on it on its own, and every position whose holders get a verb through that position alone. Each row says read, create, edit, delete, export and transfer, and the record depth it declares (`readScope`, `writeScope`; `null` means the object's own default record visibility decides). A set row also names the positions that grant it and how many people it reaches, and says when it is a baseline set every member who is not external (or, for `external`, every external member) holds, which those positions and counts do not include; a position row says how many people hold it and which sets grant the access. The rows come from the same computation as `describePositionObjectAccess` and `describeAccessOverview`, the set counts from `describePermissionSetUsage` and the position counts as `describeAccessOverview` reads them, so the three cannot disagree. It admits a holder of `studio.access` or a system caller, tells counts only to a caller who may read the rows they count (`null` otherwise), and throws on a read failure rather than answering "nobody". A switched-off set grants nothing and is not listed; `guest` and `platform_admin` are not listed.
+  
+  The MCP authoring door (and the in-process registry a host's own assistant uses, `createInProcessAuthoringRegistry`) gains the read tool `describe_object_access` (`object`, optional `userId`, optional `recordId`). It answers from `describeObjectAccess` as the admitted person, on the enforcement context the grant resolver describes for them, so the service's own gates decide; with `userId` or `recordId` it adds that person's own verdict for read, create, update and delete through `explain`, where naming someone else needs the right to manage users. `metadata:write` is not a data grant, so on the MCP door the person's and the record's verdicts and the holder counts are served only when the token's grant also names `data:read`; without it the rows are still served and those parts are named as not read, with the missing scope. A part that is refused, not served by the security service, or fails is listed under `notRead` with its reason instead of being answered as no access; when nothing could be read the call is refused with that reason. An AI assistant can now answer "can sales reps see contracts?" or "who can delete accounts?" in one call instead of reading permission sets one by one.
+  
+  The new tool's step label is added to every Console locale pack.
+- c880dac: fix(plugin-security)!: a delegated administrator's position assignment is held to its target user as well as its unit
+  
+  Clause-②: no (narrowing) — a delegated administrator's position assignment is judged on the user it is given to, and an edit that moves it on both users, as a direct grant already is, so an assignment to a user outside the delegate's subtree is refused. Nothing is widened: no export, error code or status is added.
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) No key of any schema is added, removed, renamed or re-shaped, and no export of the package entry changes: a position assignment keeps its shape and meaning, and stored assignments keep granting as they did. There is nothing for a migration to rewrite and no tombstone. -->
+  
+  **BREAKING** accept-set narrowing in the delegated-administration gate (`@objectstack/plugin-security`), only for a delegated administrator writing a position assignment.
+  
+  A delegated administrator (a holder of an `adminScope`) assigns positions inside its business-unit subtree. The gate now holds a `sys_user_position` insert, update or restore to the documented rule on both sides: the row's `business_unit_id` names a unit of the subtree, and the row's user sits inside the subtree through one of the user's own business units, as a direct `sys_user_permission_set` grant's user already must. An update that moves an assignment to another user is judged on both users. Any other target user is answered `403 DELEGATION_SCOPE_VIOLATION`, with one answer whether or not the user exists or can be read by the caller.
+  
+  Unchanged: tenant-level and organization administrators, self-service delegation of duty, invitation placement, and the removal of an assignment, which is judged on its unit alone.
+  
+  If a delegate should assign a position to someone new to its subtree, add the person to one of its business units first (`sys_business_unit_member`, which an organization administrator may write), or invite them with a placement. An accepted placement writes the assignments and no unit membership, so the delegate can remove those assignments, and can edit them or add others once the person is in one of its units.
+- edc21c4: fix(plugin-security)!: a delegated administrator no longer staffs a position that carries no permission set
+  
+  Clause-②: no (narrowing) — a delegated administrator neither assigns, edits nor removes an assignment of a position that carries no permission set, and an edit that changes an assignment's position is judged on both positions. Nothing is widened: no export, error code or status is added.
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) No key of any schema is added, removed, renamed or re-shaped, and no export of the package entry changes: a position with no permission set stays valid, and its stored assignments keep working as they did. There is nothing for a migration to rewrite and no tombstone. -->
+  
+  **BREAKING** accept-set narrowing in the delegated-administration gate (`@objectstack/plugin-security`), only for a delegated administrator writing a position assignment.
+  
+  A delegated administrator's scope lists the permission sets it may hand out. A position that carries no permission set, such as one that only routes approvals, is covered by no such list, so the gate now refuses a delegated administrator's `sys_user_position` insert, update, restore or removal for it with `403 DELEGATION_SCOPE_VIOLATION`. An invitation placement on such a position is refused the same way when it is issued. `GET /api/v1/security/my-delegable-scope` leaves these positions out of `assignablePositions` for a delegated administrator.
+  
+  An update that changes the position of a stored assignment is now judged on the stored position as well as the new one, as removing that assignment already is.
+  
+  Unchanged: tenant-level and organization administrators, self-service delegation of duty, and every position that carries at least one permission set on the scope's allowlist.
+  
+  Have a tenant-level or organization administrator assign these positions and remove their holders. If a delegated administrator should staff one, give the position a permission set and add that set to the scope's `assignablePermissionSets`.
+- 058ab49: feat(security): explain several operations of one object (and one record) in one call
+  
+  The security service gains an optional member, `explainOperations({ object, operations, userId?, recordId? })`, declared on `ISecurityService` with its request type `ExplainOperationsRequest`. It answers what one `explain` per operation answers, as one settled answer per operation (`answers[i]` answers `operations[i]`; an operation the caller may not ask about is its own rejection), and settles who is asking and who is explained once for the whole call, as fresh as the singular `explain` call's (in the self form the grants are the request's own context, as for `explain`). A refusal of the call itself (explaining another user without `manage_users`, an empty operation list) rejects the whole call, as it rejects each singular call. The member is optional: a security service without it is asked once per operation, as before.
+  
+  The record page payload (`POST /data/:object/:id/page`) asks its `explain` part through it when the service offers it and more than one operation is asked, so a record page that asks for `update`, `delete` and `transfer` resolves the caller's grants once instead of three times. Each operation keeps its own key, its own answer and its own refusal; the verdict form (`explainForm: 'verdict'`) is unchanged.
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none — no metadata key, value or type changes; one optional service member and its request type are added.
+- 7514e6b: Clause-②: no
+  Metadata-protocol: none
+  
+  `SchemaRegistry#getItem(type, name, packageId)` answers the named package's own item before another package's stored row of the name (#41194, ADR-0048 §3.3). FROM: a row another package saved under a name this package also ships answered a read naming this package. TO: this package's item answers; the bare slot still answers first, this package's own stored rows still answer before its item, and with no item of this package the fallback is unchanged. An own stored item of mapping, app, page, dataset or book now registers in its package's slot like every other type's.
+- e7eedf7: feat(security)!: an upgrade through the marketplace install door asks the administrator to acknowledge each access adjustment needing review that the upgrade changes
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, value or stored row changes and nothing is rewritten; what narrows is that a re-install changing a customer access adjustment of the two review classes is refused until the same request carries the refusal's confirmation token, which a caller sends rather than migrates -->
+  
+  BREAKING: a re-install through `POST /api/v1/marketplace/install-local` that changes, compared with the installed version, an access adjustment made in this system that needs review (class `orphan_tightening_lost` or `in_force_wider_than_app`) is now refused with `409 ACCESS_UPGRADE_CONFIRMATION_REQUIRED` until it is acknowledged. To upgrade, send the same request again with `confirmAccessUpgrade` set to the refusal's `details.findingSet` (`os package install --confirm-access-upgrade <finding-set>`). A token issued before the adjustments changed is refused again with the fresh set.
+  
+  BREAKING: the same door now refuses, with `409 MANIFEST_CONFLICT` and before any write, an artifact that delivers as a `packages[]` member, or as its own id when no install record of its own holds it, a package something else holds here: another install record (as its own id or a member of its artifact), this runtime's local code, a registered package no install record accounts for, or an install record file named after the package that cannot be read. (An artifact's own id defined by local code keeps its earlier refusal.) `details.heldElsewhere` names each package and its holder's `kind` (`install`, `local-code`, `unrecorded` or `unreadable`), with the install's id for `install` and the file's name for `unreadable`, and the message gives the remedy for each kind. A package this same artifact registered earlier in the running process, whose install record is gone, is its own: delivering it again is an upgrade, so the access and schema checks run (with no installed body for the artifact, the schema check asks its `installed_record_missing` finding). The refusal holds one request at a time, so an upgrade through the door compares a package with the body its own install recorded. The Console shows this refusal as the door words it, without its local-code tip. Known limit (ruling 2026-12-21): a runtime where two installs already hold one package (an earlier version allowed this, and two concurrent installs can still reach it) can upgrade neither with a version that still delivers the package; the refusal names both (`details.heldElsewhere[].alsoHeldBy`). The way out is to remove the standalone install of the package: uninstall it, then install the carrying artifact again, or, when the standalone install is the one being upgraded, uninstall it and upgrade the package through the carrying install from then on. That uninstall is refused, naming what blocks it, while a customization package of the package (or of the app it belongs to) is installed or another package extends its objects; a customization package must be deleted first, and the customizations made in it are lost. The uninstall also withdraws the package from the running runtime and revokes the grants that name its permission sets; the package is served again once the carrying install is upgraded or the runtime restarts, and those grants must be made again.
+  
+  - **Every adjustment is still listed; only the changed ones are asked.** The door keeps listing every standing adjustment of the app's paired `.custom` package (`details.adjustments`, `accessAdjustments`). An adjustment of those two classes is asked when the upgrade makes it new at its cell, or changes its class or the app's value it is judged against. One that reads the same against the installed version is listed with no acknowledgement, and no other class is ever asked. With no installed version to compare, every adjustment of those two classes is asked. A multi-package artifact is read member by member, as the upgrade plan reads it: the pair of every package it carries, each judged against its own body before and after.
+  - **One confirmation, one token.** The asked adjustments are findings of the existing access upgrade confirmation: they appear in `details.findings` as `kind: 'access-adjustment'`, and the `confirmAccessUpgrade` token covers them with the other findings. The refusal names each one, and names the listed ones that are unchanged and need no acknowledgement.
+  - **Each listed adjustment of those two classes says which it is.** In `@objectstack/plugin-security`, a listed finding of `AccessUpgradeCheckResult` carries `acknowledgement: { required, key, describe }`, where `key` is a message key of the access upgrade notice in every locale. A read of the adjustment rows that fails now stops the check (`503`) instead of listing `null`.
+- e7eedf7: feat(security): the marketplace install door lists the customer access adjustments an upgrade meets, and the boot report replays the permission sets an upgrade added to an adjusted position; a customization pair install names each adjustment it replaces
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, value or stored row changes and nothing is rewritten; what narrows is that a re-install changing a customer access adjustment of the two review classes is refused until the same request carries the refusal's confirmation token, which a caller sends rather than migrates -->
+  
+  Widened published surface (additive, no metadata-protocol change, so both bumps stay `patch`; the narrowing is the acknowledgement in `marketplace-door-access-acknowledgement.md`): in `@objectstack/plugin-security`, `AccessUpgradeCheckResult` gains `adjustments` on its `clean` and `findings` outcomes (each finding of `classifyAccessAdjustments` with a `describe` sentence, or `null` when the rows could not be read). In `@objectstack/cloud-connection`, `POST /api/v1/marketplace/install-local` answers a managed re-install with `accessAdjustments`, and its `409 ACCESS_UPGRADE_CONFIRMATION_REQUIRED` refusal with `details.adjustments`; a paired customization package install answers `replacedAdjustments` and `replacedAdjustmentsNote`. Each key is omitted when it has nothing to say, so existing answers keep their key set. The install ledger entry (`InstalledManifestEntry`) gains `accessUpgradeVendorAddedSets`, the door registers the read-only `marketplace.accessUpgradeRecord` service over it, and the access upgrade notification gains one information message (`securityAccessUpgradeItemAdjustmentVendorAddedSet`, in every locale).
+  
+  - **The upgrade the administrator confirms at the door lists the adjustments.** On a re-install over an installed app, the access upgrade check now reads the app's paired `.custom` adjustment rows the way the upgrade plan does, against the incoming version with the installed one as the previous: every standing adjustment, the two fail-open classes (`orphan_tightening_lost`, `in_force_wider_than_app`) first, and the information line for a permission set the app adds to an adjusted position. Listing one asks for nothing; the ones an upgrade changes need an acknowledgement (`marketplace-door-access-acknowledgement.md`).
+  - **A pair install says what it replaces.** Installing a pair writes each item whole over the pair's row of the same name, never merged, and keeps every row the body does not carry. So an object extension in the body can replace a default-visibility (`sharingModel`) adjustment the environment holds. Each such replacement is logged before the first write and listed in the answer.
+  - **The boot report lists the permission set an upgrade added to a position you adjusted.** Only the upgrade plan can see that the app added a set, because it needs the previous version. At a managed upgrade the marketplace door now records those findings in the app's install ledger entry, and the access upgrade report at boot replays them as an information line, inside the same one notification per finding set. The line stands until the app's next install replaces the entry. For an app loaded from code, which the door never installed, the boot log says once that only the upgrade plan (`os package install --dry-run`) lists it. No adjustment row is written or changed.
+  - **A pair install that points at what the installed app lacks says to upgrade first.** A paired customization package made on a newer version of the app can name a permission set, position, object or field that the version installed here does not have. It is still refused, as before. The refusal now names the installed version, the version the adjustment was made on when it records one (`basedOn`), and what is missing, and it says to upgrade the app first. `details.versionGap` carries the same sentence with its message key (`securityPairInstallVersionGapNewer` or `securityPairInstallVersionGapMissing`, in every locale) and the gaps.
+- 6e512c9: fix(plugin-security)!: an organization administrator assigns only a position whose adjustment can be read
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or public export changes, and no stored row is rewritten; what narrows is the answer of the assignment door while an adjustment cannot be read, a write with no rewritten form -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_position` write door, for an organization administrator only, while a customer's adjustment of the position (`position_extension`) cannot be read. No switch restores the old behaviour.
+  
+  Which permission sets a position distributes is unknown while its adjustment cannot be read (ADR-0168 D4.7). The delegated-administration gate now gives an organization administrator the answer it already gave a delegated administrator: assigning the position or removing an assignment of it is refused with `503 SERVICE_UNAVAILABLE`, naming the adjustment, and the position is left out of the positions the administrator is offered. Correct the adjustment, or delete it from Setup → Access & Sharing → Upgrade Notices, and the position is assignable again.
+  
+  Every other position, a position whose adjustment can be read, and a tenant-level administrator are judged as before.
+- 6f97086: fix(share-links): a public share link serves no more than its owner may read, shaped for an anonymous reader
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  The record a public share link serves (`GET /share-links/TOKEN/resolve`), and the conversation messages a conversation link exposes (`GET /share-links/TOKEN/messages`), are served in one field shape on both mounts of those routes:
+  
+  - no field the link's owner may not read, judged when the link is redeemed;
+  - shaped as for a reader who holds no permission set and no capability: a field with a `maskingRule` is served masked, and a field gated by `requiredPermissions` is not served, whatever the owner holds;
+  - the link's `redactFields` still narrow it further.
+  
+  Which links serve does not change. The owner cap holds for every owner the server finds: an owner who may no longer read the object may read none of its fields, so the link still answers but serves no field of the record. The owner is judged in the organization the link belongs to, which is the shared record's, under the membership rule a session's organization is held to: the owner is judged in that organization only while a current membership there backs them, so a link whose owner is not, or is no longer, a member of its organization serves no field, whatever the owner holds in another organization. A link that carries no organization judges its owner with no organization: the membership rule is not asked there, and only the owner's sets that hold outside any organization (baseline and default sets) count. A link whose owner cannot be found (it names none, or the user no longer exists) keeps serving, in the anonymous-reader shape alone. Where the verdicts the answer is shaped by cannot be read, the answer serves no field. To show a field in full on a shared page, remove its masking rule or capability gate.
+  
+  **Upgrade:** a link minted on a record of an organization in which its owner holds no grant (for example under the `group` posture, by a member whose grants are held in another organization) now answers with no field of the record. A link whose owner is no longer a member of the record's organization answers with no field of the record as well. To have such a link serve the record's fields, its owner must be a member of the record's organization holding read on the object there.
+  
+  `@objectstack/types` adds `readShareLinkFieldShape`, `shapeSharedRecord`, `declaredShareLinkFieldShape`, `shareLinkNoFieldShape` and `shareLinkOwnerOf`, and `buildShareLinkResolveAnswer` takes the shape as an optional fifth argument (omitted, the object's declarations alone shape the record). The masking rule's value transform (`maskFieldValue`, `MASK_CHAR`) now lives in `@objectstack/types`; `@objectstack/plugin-security` re-exports both. `@objectstack/core` adds `resolveUserSecurityContext`, `resolveFoundUserSecurityContext` (`null` for a user id no `sys_user` row carries) and `contextOfUserGrants` (moved from the security plugin's explainer, which re-exports it). `registerShareLinkRoutes` takes a `security` option, which `SharingServicePlugin` wires to the `security` service.
+- f5917e5: fix(plugin-security)!: the security plugin boots only on a kernel that dispatches its boot-phase hooks; an author bypassObjects entry keeps an owned object row-scoped
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  Skills-docs: none — no skill under `skills/` teaches `bootPhaseHooks` or `bypassObjects`; the two option docblocks and the floor module header state the rules in this change
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable metadata key, accepted value or stored row changes; what narrows is which host compositions boot (an ObjectKernel option and a SharingServicePlugin option, both host code) and which objects an author bypass entry reaches -->
+  
+  **BREAKING** for a host that composes `SecurityPlugin` on a kernel built with `bootPhaseHooks: false`, or that passes `SharingServicePlugin` a `bypassObjects` entry naming an object that has an owner. No switch restores the old behaviour.
+  
+  - **A kernel that composes SecurityPlugin boots only if it dispatches its boot-phase hooks.** `SecurityPlugin.init()` refuses with `SecurityWithoutBootPhaseHooksError` (exported) on a kernel whose `dispatchesBootPhaseHooks()` does not answer `true`, so that boot fails whatever the kernel's other options are (`rollbackOnFailure: false` included). The record-sharing service installs in those hooks and the sharing floor is judged there. Every kernel the platform ships answers from its own configuration; `ObjectKernel` answers `false` only for `bootPhaseHooks: false`.
+  - **An author `bypassObjects` entry bypasses record sharing only for an object with no owner.** An entry passed to `SharingServicePlugin` (or `SharingService`) bypasses an object whose registered schema resolves and has no `owner_id` field. On an object that has one, whatever its sharing model (private or not), the entry removes no row scoping: the read filter, the external and guest floors and the by-id write gate answer as if it were absent. This is judged on every call against the schema registered at that moment, so an object registered after the boot is judged like one registered before it; a disregarded entry is said once per object at `warn`. An entry naming an object whose schema does not resolve bypasses nothing.
+  - **Refused at boot.** A kernel whose author entries name an owned object registered by `kernel:bootstrapped` is refused with `OwnedObjectBypassError` (exported), naming the objects.
+  - **Unchanged.** The platform's own bypass entries (`DEFAULT_BYPASS_OBJECTS`, now exported) bypass as before, also when an author entry repeats one. An author entry naming an object with no owner bypasses as before.
+  
+  Migration — FROM: `new ObjectKernel({ bootPhaseHooks: false })` composing `SecurityPlugin`. TO: the same kernel without `bootPhaseHooks: false`. Fix: remove that option, or do not compose `SecurityPlugin` on that kernel.
+  
+  Migration — FROM: `new SharingServicePlugin({ bypassObjects: ['an_owned_object'] })`. TO: `new SharingServicePlugin()` (or the list without that entry). Fix: remove the entry; to change who reads that object's rows, use its sharing model, sharing rules or record shares.
+- 808781b: fix(metadata-protocol): the default visibility in a stored object extension row is judged on its own
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The default visibility (`sharingModel`) an administrator sets for an app's object is stored in the `object_extension` row of the app's paired `.custom` package, beside the customer's own fields and arrangement. It now follows its own rule wherever stored rows are loaded: a readable value stays in force as the customer set it, tighter or wider than the app's, and a value that cannot be read serves the object owner-only (`private`) until the row is corrected (ADR-0168 D4.7). Setup shows the value, and changes and restores it wherever the save check admits the rest of the row, as before.
+  
+  On upgrade, a readable stored value is back in force, wider or tighter than the app's, and the access upgrade report names it.
+  
+  Unchanged: a row's fields and arrangement are still accepted or refused as one declaration, none served alone, and saving a row is checked as before.
+  
+  The log line naming a stored row that is not registered now also says which default visibility is in force. The access upgrade report names each such object whose value is in force, with that value (`keptDefaultVisibility`, a new optional member of the exported report type, present only when there is one). To clear it, correct the row in Studio.
+- 7ba9931: feat(plugin-sharing): a member who can read the record a task or a note points at reads that task or note
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A task (`sys_task`) and a note (`sys_note`) were read by their creator, by the task's assignee and through a share. A manager who opened an account did not see the follow-ups on it. Now a member who can read the record a task or note points at (`object_name` + `record_id`) reads the task or note too: by id, in lists, in counts and aggregates, through MCP, search and analytics, and in the comment thread on the task. Writing is unchanged: a member who reads a task or note only through its record writes nothing on it, the record it points at included. Who could edit or delete it before (its creator, the task's assignee, an edit share) still can, under the same rules.
+  
+  What an operator sees and can do:
+  
+  - A record that is deleted, or that the member cannot read, gives no read of its tasks and notes: they fall back to creator, assignee and share.
+  - An external (portal) principal reads no task or note this way.
+  - A task or note is never read through another task or note, through an object narrowed by an object-scoped read middleware, through an object on another datasource, through an object whose chain of `controlled_by_parent` masters is too deep to compose, or through an object in the legacy `namespace__name` form. Boot names those objects once at `info`; no read is refused for them.
+  - Where the driver that stores tasks and notes does not declare `supports.readableIdsLeaf` (MongoDB and OData today), they keep the old rule, and boot says so once at `warn`. The SQL drivers and the in-memory driver declare it. An engine implementation without `compilesReadableIdsLeafFor` gets the same old rule and the same line at boot.
+  - `security/explain` on a task or note names the record that admits the row, and answers what the read answers.
+  
+  For plugin authors, every addition is optional or new, and nothing is removed:
+  
+  - `IObjectQLEngine` (`@objectstack/spec/contracts`) gains one optional member, `compilesReadableIdsLeafFor(objectName)`: the engine's answer for whether the driver serving an object compiles a `ReadableIds` leaf. An implementation without it keeps satisfying the interface, and gets no arm.
+  - `@objectstack/core` gains eleven value exports. Moved from `@objectstack/plugin-audit`, which keeps its own exports with their signatures: `PARENT_OBJECT_NAME_RE`, `doorServedParentObjects`, `namedParentObjects`, `enumerateParentObjects`, `parentProbeClassOf`, `planParentReads`. New: `PRIMARY_RECORD_READ_OBJECTS`, `PRIMARY_RECORD_READ_MAX_CHAIN_DEPTH`, `derivesReadFromPrimaryRecord`, `judgePrimaryRecordParents`, `withheldPrimaryRecordParents`. Their types come with them.
+  - The exported `SharingEngine` of `@objectstack/plugin-sharing` gains six optional members, the ones the arm asks of the engine: `registry`, `hasObjectMiddleware`, `resolveEffectiveDatasource`, `compilesReadableIdsLeafFor`, `aggregate`, `getDriverForObject`. An engine double written before this change still satisfies it.
+- 8b4251f: fix(security): a permission set served closed keeps what it denies
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  When an organization's adjustment of an app's permission set cannot be read, the set grants nothing until the adjustment is repaired or deleted (ADR-0168 D4.7). The closed set keeps its denials: the fields and tabs below stay closed.
+  
+  - The fields kept closed, for reading and for editing, are every field the app's set hides or locks and every field the adjustment names. The names count as read only when the adjustment's `fields` is present and is a record; otherwise every field the app's set names is kept closed.
+  - The tabs kept hidden are every tab the app's set hides and every tab the adjustment names. When the adjustment's `tabPermissions` is absent or is not a record, they are the app's hidden tabs alone.
+  - Another held set's own grant on such a field still counts. A holder whose `viewAllFields` bit reads every field keeps reading these and cannot edit them until the adjustment is repaired.
+  - The access explanation's field layer names the permission set and the adjustment that cannot be read as the cause.
+  
+  To lift it, adjust the set again or restore the app's default in Setup → Permission sets.
+- 4edaa5a: feat(security): the upgrade plan and the access upgrade boot report list every customer access adjustment an app upgrade meets
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Widened published surface (additive, no metadata-protocol change, so every bump stays `patch`): `@objectstack/core` now exports, from its security entry, the values `ACCESS_ADJUSTMENT_CLASSES`, `ACKNOWLEDGED_ACCESS_ADJUSTMENT_CLASSES`, `OBJECT_EXTENSION_TYPE`, `appAccessSideOf`, `classifyAccessAdjustments`, `compareAccessAdjustmentFindings` and `readAccessAdjustmentRows`, and the types `AccessAdjustmentClass`, `AccessAdjustmentFinding`, `AccessAdjustmentRegistry`, `AccessAdjustmentRow`, `AccessAdjustmentRowType`, `AccessAdjustmentSides` and `AppAccessSide`; in `@objectstack/objectql`, `planUpgrade(...).environment` gains `accessAdjustments`; in `@objectstack/plugin-security`, the access upgrade report (`AccessUpgradeReport`, reached through `accessUpgradeDelta` and `AccessUpgradeCheckResult`) gains `adjustments`, always present on the report the plugin produces, `AccessUpgradeCheckResult.stop` gains `'adjustments-unreadable'`, the `security.access_upgrade` notification payload gains `adjustments`, and `UpgradeReportTopicMessageId` gains 10 message ids. `adjustments` is optional where a report is an input to `accessUpgradeDelta`: a report built by hand without it is still taken, read as no adjustment finding, so existing callers keep compiling.
+  
+  An app's paired `.custom` package can adjust its access in three rows: an object extension's `sharingModel`, a `position_extension` and a `permission_extension`. The customer's value always stays in force, so an upgrade can leave an adjustment that no longer means what the customer chose. Those rows are now read and classified by one rule, `classifyAccessAdjustments` in `@objectstack/core`, in two places:
+  
+  - **Before the upgrade**, the package upgrade plan (`planUpgrade`, the install door's dry run) answers `environment.accessAdjustments`: each adjusted cell compared with the incoming version of the app, with the installed value beside it. `null` means the adjustments could not be read.
+  - **After the upgrade**, the access upgrade boot report lists the same findings against the app as installed, and the one administrator notification per finding set names each of them in the reader's language.
+  
+  The classes, in the order they are listed:
+  
+  - `orphan_tightening_lost` — the target is gone, and the evidence says it may live on under another name, so a tightening no longer takes effect (needs acknowledgement);
+  - `in_force_wider_than_app` — the customer's value grants more than the app's (needs acknowledgement);
+  - `unreadable` — the row cannot be applied, so its target grants nothing;
+  - `in_force_narrower_than_app`, `equal_to_app` (can be cleaned up in Setup) and `orphan_harmless`;
+  - `vendor_added_set` — information, plan only: the app added a permission set to a position the customer adjusted.
+  
+  How "renamed" is told from "deleted": a field or position counts as renamed when a surviving field of the object, or a surviving position, names the old name in `renamedFrom`. A permission set records no earlier name, so when a set is gone under its name, a patch that withheld anything is reported as `orphan_tightening_lost`.
+  
+  `os package install --dry-run` and `os deploy --dry-run` print the new section with the rest of the plan. Nothing rewrites, cleans or moves an adjustment row: every next step is the administrator's, in Setup.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [e0afdad]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [334088b]
+- Updated dependencies [c4da115]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [083506e]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [e6cb116]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [1645420]
+- Updated dependencies [896a77f]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [e616fe4]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [7501e72]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [506a279]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [b535805]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [dc975f3]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [51f1c12]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [dcf452f]
+- Updated dependencies [5113048]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [b0396a2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [e7c29eb]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/formula@19.1.0
+  - @objectstack/types@19.1.0
+  - @objectstack/observability@19.1.0
+
 ## 19.0.0
 
 ### Major Changes

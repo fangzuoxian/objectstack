@@ -1,5 +1,665 @@
 # @object-ui/plugin-chatbot
 
+## 19.1.0
+
+### Patch Changes
+
+- a26d685: fix(spec)!: an approved AI pending action whose execution fails answers the execution's own non-2xx, not a 200 with `status: 'failed'`
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered ai-pending-action-approve-failure-answers-http -->
+  
+  **BREAKING** narrowing of the `POST /api/v1/ai/pending-actions/:id/approve` answer and of the `IActionConfirmationService.approve` outcome. No metadata an author writes changes.
+  
+  Failures speak HTTP. An approved call whose execution fails used to answer `200` with `{ status: 'failed', error }`, so a caller that checked `res.ok` (the console's generic `api` action among them) reported the failed write as a success. It now answers the execution's own status and ADR-0112 error envelope, the same code and message the action door gives the same call: a refused write `4xx`, a crash `5xx`. `error.details` carries the execution's own details plus `pendingAction` (`{ id, status: 'failed', decided_by, decided_at }`, `ApproveAiPendingActionFailureDetailsSchema`): the approval is spent, the item is `failed`, and approving it again does not run it again. A refusal that decides nothing (another person, an API key, a lapsed item) carries no `pendingAction`. A 2xx answers `executed` or `held` only.
+  
+  - FROM `const out = await client.ai.pendingActions.approve(id); if (out.status === 'failed') show(out.error)` TO `try { await client.ai.pendingActions.approve(id) } catch (err) { if (err.details?.pendingAction) show(err.message) }`. A raw `fetch` reads `!res.ok` and `body.error.details.pendingAction`.
+  - `ApproveAiPendingActionResponseSchema`: `status` is `'executed' | 'held'`; the `error` member is retired.
+  - Hosts that implement `IActionConfirmationService`: `ActionConfirmationApproveOutcome` is now a union whose `failed` branch requires `error` and `failure` (`ActionConfirmationFailure`: `httpStatus`, `code`, `message`, `userMessage?`, `details?`). FROM `return { status: 'failed', error }` TO `return { status: 'failed', error, failure }`, copying `failure` from `dispatchAction` / `dispatchActionResume`'s `status` and `body.error` where the action door answered; where the execution threw with no door answer, a throw that declares its own status and code keeps them (`resolveThrownHttpError`, `@objectstack/types`) and only one that declares none is `500 INTERNAL_ERROR`. The approve route answers `failure.httpStatus` with an envelope whose `details` are `failure.details` plus `pendingAction`.
+  - `@object-ui/plugin-chatbot`: the in-chat approval card and the AI Approvals inbox read the failure from the non-2xx answer. The inbox says "Action failed during execution" before the server's reason. The card no longer draws a 2xx status it does not know as a success: it draws an error and does not continue the conversation. `onDecided` is typed with what it was always handed on a non-2xx: the new exported `DecisionFailureOutcome` (`{ id, status: 'failed', error }`), synthesized by the hook, beside the two wire responses.
+  
+  `os migrate meta` lists the entry `ai-pending-action-approve-failure-answers-http` for host code.
+- 70e4759: feat(spec): an answer's `source` block can say its figures are a non-metric reading, and the chat labels it
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  `ObjectQuerySourceSchema` gains the optional `nonMetricReading: true`. A producer sets it when a question about a business metric was answered from an object query instead of a governed dataset metric (ADR-0149 D3 rule 4). Until now only the text of `source.line` said so.
+  
+  The chat's "How this was computed" block shows a "Non-metric reading" label for a source that carries the marker, in every console language. A source without it, such as a plain record read, looks as before.
+  
+  Nothing to change on upgrade: a block without the key still parses. The key is `true` or absent; `false` and `null` are refused.
+- f4df3a1: feat(spec): more first-load names on `@objectstack/spec/browser-safe`; the formula engine and the console read them there, and the api answer schemas load when an answer arrives
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`.** `PACKAGE_SLOTTED_METADATA_TYPES`, `isPackageSlottedMetaType`, `RECORD_LOCKS_MAX_RECORD_IDS`, `RECORD_TIMELINE_FOLDED_ACTIVITY_TYPES`, `RECORD_TIMELINE_UPDATE_ACTIVITY_TYPE`, `FILTER_OPERATORS`, `RETIRED_FILTER_OPERATORS`, `asciiCaseInsensitiveContains`, `matchesLikePattern`, `crossFieldComparisonVerdict`, `nextUtcCalendarDay`, `wallClockToUtcMs`, `zonedWallClockToUtcMs`, the four work-calendar refusal codes and weekday fields, `OBJECT_PERMISSION_VERB_NAMES` and `resolveObjectPermissionVerb`, with their result types. Each is the same object its home subpath serves, and the entry's built graph still links no `zod`.
+  - **One declaration, moved.** The LIKE and case-folding text matchers and the filter operator vocabulary left `filter.zod.ts`, the object permission verbs left `permission.zod.ts`, and three api constants left `record-lock.zod.ts`, `record-page.zod.ts` and `protocol.zod.ts`. Each moved unchanged into a zod-free module beside it, and the old module re-exports it, so every existing import keeps working and gets the same object. The six new modules ship beside the `*.zod.ts` files that import them.
+  - **`@objectstack/formula`** reads its zod-free spec values from `@objectstack/spec/browser-safe`. `matchesFilter` names its `INVALID_FILTER` code as a typed constant instead of reading it off the error-code schema. Four parses still read a spec schema synchronously (`normalizeExpression`, the `Expression` checks, `toEvalPermissions`, and the currency read of `inferFormulaReturn`), so the engine still reaches zod.
+  - **The console.** Where an api answer is already awaited (the impersonation banner, stopping an AI turn, the metadata client's list, layered and references reads, the public form's thank-you fields and native push registration), the answer schema is loaded with `import()` at the parse, and the same schema still judges the answer. A small module per package holds those schemas, and only `import()` reaches it. The console build gives the `data-objectstack` one a chunk of its own, because the `data-adapter` group would otherwise place it in that eager chunk. Constants these modules read (feed vocabularies, sortability reasons, record lock and timeline constants, dashboard date-range presets, field key guidance) come from `@objectstack/spec/browser-safe`.
+  - A metadata list loads its schemas only when the answer carries flow registrations or change times to judge. If they cannot load, the list still answers with its items and leaves those two maps out, the same as an entry it cannot judge.
+  - No schema, parse, accepted value, default or refusal text changes. At every other site, a load that fails is handled the same way as a failed request.
+- 83b3d03: perf(ui): the console's packages read zod-free spec helpers from `@objectstack/spec/browser-safe`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  - **New on `@objectstack/spec/browser-safe`** (re-exports only, each already declared in a zod-free module and the same object its home subpath serves): `isCustomizationPackage`; the field value-type families `BOOLEAN_VALUE_TYPES`, `SINGLE_OPTION_TYPES`, `CALENDAR_DATE_TYPES`, `CLOCK_TIME_TYPES`, `COMPUTED_VALUE_TYPES`, `FILE_REFERENCE_TYPES`, `INSTANT_TYPES`, `STRING_VALUE_TYPES`; `isExtensionFieldName`, `BASE_FIELD_DISPLAY_WHITELIST`, `resolveFieldHistory`; `BUILTIN_MEMBERSHIP_ROLE_OPTIONS`; `PAGE_TEMPLATE_OPEN_GRID`, `EXPRESSION_BINDABLE_TEXT_KEYS`, `formExplicitlyWithdraws`; `recordChangeTriggerHookEvents`; `getMetadataCreateSeed`; `isPublicFormServedField`; and the list-view grouping helpers `compileListViewGroupRowsQuery`, `COLUMN_SUMMARY_AGGREGATION`, `LIST_VIEW_GROUP_COUNT_ALIAS`, `columnSummaryAlias`, `columnSummaryNodeFunctions`, with the `QueryInput` type the last of them returns a query of. The entry's built graph still links no `zod`.
+  - **ui imports switched.** 160 ui source files whose every spec value import is served by `./browser-safe` now take those values from it (type imports stay on their home subpaths as `import type`). Same objects, so no behaviour changes; a file no longer reaches a protocol subpath's schema graph through a plain helper.
+  - No schema, parse, accepted value, default or refusal text changes.
+- 9405c19: fix(plugin-chatbot): a result table in a chat answer lays out by the room it has, and its phone card keeps every column
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A result table inside a chat answer now picks its layout from the width of its own box, not the window: below 768 px of its own width it draws the card rows, with the compact card pager. Measured at a 1440 px window: in the chat panel docked beside the page the table's box is 367 px; it used to draw the wide table there, showing two of five columns with the rest behind a sideways scroll and a pager whose labels wrapped, and now draws cards. In the chat filling the window the box is 638 px; it used to draw the table with the fifth column cut off at the right edge, and now draws cards too. No chat layout measured gives the table 768 px, so in the chat the table layout is drawn only by a box at least that wide.
+  
+  Each card of such a table shows every column the answer asked for: the record's title, then the other columns on the card's summary line, which wraps. Before, a card showed only the first two other columns, so on a phone the fifth column of a five-column answer was dropped.
+  
+  The warning a refused `data-table` part logs is now development only in the Console's production build too; before, it was logged in production as well.
+  
+  `@object-ui/plugin-grid`: `ObjectGrid` takes a new host prop, `cardShowsEveryField`. With it, the card's summary line draws every field of the card's body (`cardFields`, else `highlightFields`, else the shown columns) but the title, the amount and the status, instead of the first three (two for shown columns). Absent, nothing changes. It is a host prop, never authored metadata.
+- 110694e: feat(console): the chat shows the AI credit balance, and its AI limit notices speak credits
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Once an environment's hosted AI runs on credits, `GET /api/v1/ai/usage` carries the organization's credit balance beside the pool. The console now reads it:
+  
+  - The chat's 「···」 menu shows the balance, this month's use, the purchased credits left and the date of the next monthly grant, in place of the pool's percentage. At 0 it shows the server's sentence and the one button the plan calls for: top up on a paid plan, upgrade on Free, none on the Developer Edition. An environment that serves no credits (self-hosted, no credit ledger, an older backend) shows the percentage as before.
+  - The composer's notice for a refused send reads the server's sentence and button label in the console's language (English, Chinese, Japanese and Spanish are written by the server), and its titles and buttons say credits.
+  - An answer whose turn ended because the credits ran out (turn end reason `credit_exhausted`) gets a fixed notice above the composer, with the button the balance calls for. `ChatbotEnhanced` takes `creditAction` and `creditActionLabel` for it.
+  
+  No token count and no model name is shown. The two paid-plan tiers (personal share and team pool) are no longer read or drawn, since the server stopped sending them. No metadata changed. Nothing to migrate.
+- 476f386: fix(plugin-chatbot): a flow action run that paused on a form draws a waiting step, not 「已完成」
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  In the console chat, a tool step whose answer is a flow action run paused on a screen (`status: 'paused'` with a `screen`) now reads as waiting on a form (zh 「待填写表单」, en "Waiting on a form") with the clock icon, both in the step list and on the debug tool card's badge. Before, every tool step that returned drew 「已完成」, so a user took an action that was still waiting for its form as done. A run that completed still reads 「已完成」, and a run paused on a node with no screen (a timer wait) is unchanged. The run is read in the two shapes the platform's action doors serve it: bare, as the host action door answers a flow action, and under `result` in the MCP `run_action` / `resume_run` envelope. The paused step does not hold the turn open: the model's answer after it is drawn as before.
+  
+  `@object-ui/i18n`: a new `chatbot.toolState.awaitingForm` label in every built-in locale.
+- 3894020: fix(spec,service-analytics,plugin-chatbot): a metric answer's "How this was computed" says whose records it covers and which dates
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  Skills-docs: none — `skills/objectstack-ask` cites the answer's `sourceLine`, whose words are unchanged; no skill page lists the members of `provenance`
+  
+  When the assistant answers with a governed metric, two people can get two different numbers, because each sees only the records they may see. The "How this was computed" block under the answer now says "Only records visible to you" when that applies, in every console language, and says nothing when it does not. It also shows the date window the question was answered over, next to the filter, and no longer says "No filter added to the dataset definition" when there was one.
+  
+  `query_dataset`'s `provenance` (`DatasetProvenanceSchema`) gains two optional members, and both are left out when they do not apply:
+  
+  - `scope`: `visible_to_you` or `all_records`, the words an object query's `source` already uses.
+  - `dateRanges`: one `{ name, label, dateRange }` per `selection.timeDimensions[]` entry that carries a `dateRange`, as sent.
+  
+  A date dimension that only bounds the figures is now in `dateRanges` and no longer in `provenance.dimensions`, so the block does not call it a grouping. `sourceLine` reads as before. Nothing to change on upgrade: an answer stored without the new members still draws.
+- 1d7f0fb: fix(console): an answer's live table is still there when you reload the conversation
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  An answer that lists records can carry a live table under its text. After a reload, or when you opened the conversation from the history, the text still pointed at "the table below" and there was no table. It now comes back under the same answer, in this browser or another one. Its rows are read again when you open the conversation, with your own permissions: if you may no longer read them, it shows an error and no record.
+  
+  If the assistant read the same records twice for one answer, for example sorted another way, you see one table, the last one.
+- 561c511: fix(console): the count above an answer's live table is the number of records its list opens with
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The header of an answer's live table offered "View all 4538 records", but the list it opened could hold fewer: it opened on the object's default view, and that view's own filter hid the rest. The count now appears only when the answer names the view to open, and it is the number of records you may read. Otherwise the link says "View all", without a number.
+  
+  Two more changes in the same table:
+  
+  - If you may not see the object at all, the header no longer stays at "Loading records…" and no longer offers a list with a count.
+  - When you turn a page, the table starts at its first row again. It used to stay scrolled to the bottom.
+  
+  For hosts and producers: a `data-table` part, the `table` of a stored `query_records` result and the exported `ChatTable` type take one optional key, `view`: the name of the list view the header opens, with the grammar and meaning it has in the chat's list link (`/list/OBJECT?view=NAME`). Name a view that adds no filter of its own. A `view` outside that grammar refuses the whole table. A console older than this one refuses a table that carries `view`, so send it only to a console that has this change.
+- 39326a1: fix(plugin-chatbot): a refused chat attachment names pictures in words
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - When the chat composer refuses a file for its type, the list of accepted kinds says "images" where it printed the pattern `image/*`, in every shipped language. It is the word the picture and file fields use. File endings and other patterns are shown as the host declares them.
+  - What the chat accepts and refuses is unchanged.
+- 45648b8: feat(plugin-chatbot): a live, permission-checked result table in a chat answer
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An assistant answer can now carry a `data-table` stream part beside `data-chart`. The part carries the query and never its rows: `{ object, filter?, sort?, columns, total, askedAt }`, where `filter` is the list link's Filter panel envelope (`{ logic, conditions }`), `columns` names 1 to `CHAT_TABLE_MAX_COLUMNS` (6) fields, `total` is the match count when the answer was produced and `askedAt` is that time. The chat draws it with the platform grid (`ObjectGrid` from `@object-ui/plugin-grid`, now a dependency of `@object-ui/plugin-chatbot`), ten rows a page, reading every page through the host's data source as the person viewing the chat. A viewer who may not read the object sees the platform's refusal in the table and no rows. The table's header shows when its rows were read and a "View all N records" link that opens the filtered list through the chat's `onOpenList`.
+  
+  The part is closed at every level: a part with a key the contract does not name (rows among them), a `filter` envelope with any key but `logic` and `conditions`, a condition with any key but `field`, `operator` and `value` (its `field` in the field-name grammar, its `value` a scalar or a list of strings and numbers), more columns than the cap, or no valid ask time is dropped whole, with a dev-mode console warning naming why. A table whose read was refused hides its "View all" link, and its read time carries an accessible name (the new `chatbot.tableReadAt` string in every `@object-ui/i18n` locale). It is kept, as the query alone, by every rebuild that keeps the chart part: the `/ai` page's history rebuild, the browser message cache and the `useObjectChat` store rebuild, so a reloaded conversation draws the table again and it reads its rows afresh.
+  
+  New exports of `@object-ui/plugin-chatbot`: `extractTables`, `TABLE_PART_TYPE` and `CHAT_TABLE_MAX_COLUMNS` from the package root and from `@object-ui/plugin-chatbot/core`, the `ChatTable` type from the package root, `tables` on `ChatbotEnhancedMessage` and on `StoredAnswerData`, and `tables: 'data-table'` in `STORED_ANSWER_DATA_PARTS`. Type changes an importer can see: the `StoredAnswerPart` union (package root and `/core`) gains a `data-table` member, so an exhaustive `switch` over it stops compiling until it handles that member; `SeamChatMessage` accepts `tables`; and the return of `storedAnswerData()` carries `tables`.
+- 44c2423: perf(console): a record opened after a pause is read ahead of the app bundle's and the agent catalog's refresh
+  
+  Opening a record after more than five minutes away used to send the app bundle's revalidation and the AI agent catalog's refresh beside the record's page read, and a bundled metadata read waited for that revalidation. On a server whose store answers one statement at a time, the record's read queued behind both.
+  
+  Now a bundled read past the bundle's lifetime answers from the bundle held and revalidates it in the background, and that revalidation leaves once the record page reads on the wire have answered. The console's agent catalog does the same past its own lifetime. A metadata write still makes the next bundled read ask and wait, as before. The adapter gains `recordPagesAnswered()`, and `useAgents` gains an optional `refreshAfter`.
+  
+  Clause-②: yes (widening): `ObjectStackAdapter.recordPagesAnswered()`, `UseAgentsOptions.refreshAfter`
+  Metadata-protocol: none
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [c75e85c]
+- Updated dependencies [02487c5]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [d64c775]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [149c4cb]
+- Updated dependencies [ea79a94]
+- Updated dependencies [2052180]
+- Updated dependencies [d5bf219]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [37ac366]
+- Updated dependencies [8053007]
+- Updated dependencies [662dcf5]
+- Updated dependencies [c4da115]
+- Updated dependencies [6f1a5ad]
+- Updated dependencies [37a76a9]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [d9d5023]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [9f815db]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [9b7cedc]
+- Updated dependencies [82404a7]
+- Updated dependencies [6a0b696]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [812132f]
+- Updated dependencies [942e6de]
+- Updated dependencies [942e6de]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [4bdc4d4]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [41a591b]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [54774e8]
+- Updated dependencies [465d011]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [6122d95]
+- Updated dependencies [3018e1d]
+- Updated dependencies [da28b1c]
+- Updated dependencies [63c1d06]
+- Updated dependencies [07f2676]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [0fff1bb]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [0c76034]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [9da2e1e]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [b39923a]
+- Updated dependencies [b6832cf]
+- Updated dependencies [e7bb065]
+- Updated dependencies [307f74f]
+- Updated dependencies [2a744ef]
+- Updated dependencies [b3f4664]
+- Updated dependencies [e637572]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [7ce8156]
+- Updated dependencies [103c54b]
+- Updated dependencies [83697e6]
+- Updated dependencies [7e95101]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [bd0b854]
+- Updated dependencies [d4ffd37]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [c678858]
+- Updated dependencies [d6ea164]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [d606018]
+- Updated dependencies [3918944]
+- Updated dependencies [7a16dad]
+- Updated dependencies [c3fb445]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [7006365]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [23085e9]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [8799680]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [16d12a6]
+- Updated dependencies [b33faa7]
+- Updated dependencies [b86b000]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [c266f88]
+- Updated dependencies [9405c19]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [fde89f6]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [c8cc0ae]
+- Updated dependencies [b547023]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [dc0caa1]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [13b3c0b]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [a8e3037]
+- Updated dependencies [cb7760f]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [049557b]
+- Updated dependencies [038dc88]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [476ab74]
+- Updated dependencies [7ad933a]
+- Updated dependencies [da5a795]
+- Updated dependencies [94650e7]
+- Updated dependencies [94650e7]
+- Updated dependencies [94650e7]
+- Updated dependencies [a9ed809]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [84cf907]
+- Updated dependencies [74f3d3a]
+- Updated dependencies [0403382]
+- Updated dependencies [5092b5b]
+- Updated dependencies [c027080]
+- Updated dependencies [6abe06b]
+- Updated dependencies [a8521bb]
+- Updated dependencies [2b81ead]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [0bcb6f3]
+- Updated dependencies [9ecb5f4]
+- Updated dependencies [1360a4b]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [509c0a0]
+- Updated dependencies [60780c1]
+- Updated dependencies [c37597b]
+- Updated dependencies [f825ae5]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [ee18ed0]
+- Updated dependencies [110694e]
+- Updated dependencies [b35a9d6]
+- Updated dependencies [099fb6a]
+- Updated dependencies [5acb0c1]
+- Updated dependencies [fab77af]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [476f386]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [a60e32d]
+- Updated dependencies [048f5b5]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [585275d]
+- Updated dependencies [ed6e7b7]
+- Updated dependencies [007b1a9]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [9619945]
+- Updated dependencies [7501e72]
+- Updated dependencies [8750ca1]
+- Updated dependencies [6b7df39]
+- Updated dependencies [bca373b]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [7b4cafc]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [dba4d70]
+- Updated dependencies [103b16a]
+- Updated dependencies [d6e63a6]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [f86f67b]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [d05e5fb]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [0c5bab1]
+- Updated dependencies [d802299]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [89effc9]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [a186d68]
+- Updated dependencies [9b3088c]
+- Updated dependencies [71a6fcc]
+- Updated dependencies [b19ac40]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [f93119d]
+- Updated dependencies [c3fb445]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [58b9d31]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [afdcdac]
+- Updated dependencies [014117c]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [3bdcd8d]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [f301adc]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [96bca2c]
+- Updated dependencies [c230c02]
+- Updated dependencies [4e088bf]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [ed8bd91]
+- Updated dependencies [582782b]
+- Updated dependencies [00459f8]
+- Updated dependencies [e32ed74]
+- Updated dependencies [8eeee52]
+- Updated dependencies [44f7ebc]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [c2033b3]
+- Updated dependencies [66abe4e]
+- Updated dependencies [92bdd8e]
+- Updated dependencies [05ebd63]
+- Updated dependencies [dc975f3]
+- Updated dependencies [a8aaf76]
+- Updated dependencies [1ea3c26]
+- Updated dependencies [e0cb389]
+- Updated dependencies [b62c970]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [74ee189]
+- Updated dependencies [fb94413]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [3c31cb5]
+- Updated dependencies [17ba366]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [1fe112f]
+- Updated dependencies [b3682da]
+- Updated dependencies [9065a76]
+- Updated dependencies [a5b1b38]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [00f9c42]
+- Updated dependencies [efe1d9f]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [0358dd3]
+- Updated dependencies [87a283c]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [bf2df78]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [677b3be]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [062f668]
+- Updated dependencies [367769f]
+- Updated dependencies [92e2394]
+- Updated dependencies [5f34098]
+- Updated dependencies [614322a]
+- Updated dependencies [5ee600a]
+- Updated dependencies [a2c00fb]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [758efbb]
+- Updated dependencies [648304f]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [7430353]
+- Updated dependencies [4dd48ec]
+- Updated dependencies [6ef57c3]
+- Updated dependencies [487fc60]
+- Updated dependencies [c813b5f]
+- Updated dependencies [97684d7]
+- Updated dependencies [64b5f1f]
+- Updated dependencies [708e3d5]
+- Updated dependencies [5113048]
+- Updated dependencies [996b87e]
+- Updated dependencies [96aa58c]
+- Updated dependencies [efb89e7]
+- Updated dependencies [fc4dffa]
+- Updated dependencies [1381b97]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [db9f817]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [b1c9ff5]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [45648b8]
+- Updated dependencies [a07b84c]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [9bf5f38]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [e448052]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [16bd86f]
+- Updated dependencies [acf6297]
+- Updated dependencies [90a72b3]
+- Updated dependencies [a48a98a]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [93c070a]
+- Updated dependencies [df50f34]
+- Updated dependencies [98f5dbd]
+- Updated dependencies [f50bca4]
+- Updated dependencies [274f3a2]
+- Updated dependencies [844f2b3]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [0186f13]
+- Updated dependencies [5b83b84]
+- Updated dependencies [ba58c95]
+- Updated dependencies [85ff3dc]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+  - @objectstack/spec@19.1.0
+  - @object-ui/i18n@19.1.0
+  - @object-ui/core@19.1.0
+  - @object-ui/plugin-grid@19.1.0
+  - @object-ui/react@19.1.0
+  - @object-ui/components@19.1.0
+  - @object-ui/types@19.1.0
+
 ## 19.0.0
 
 ### Patch Changes

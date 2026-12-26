@@ -1,5 +1,607 @@
 # Changelog — @objectstack/service-analytics
 
+## 19.1.0
+
+### Minor Changes
+
+- d64c775: feat(service-analytics, lint)!: a dataset measure that totals a per-record currency or unit without its grouping is refused when the dataset is written
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered dataset-record-mode-measure-ungrouped-refused -->
+  
+  **BREAKING** accept-set narrowing of the dataset compile (`registerDataset`, `queryDataset` and the dataset catalogue), `os validate`, `os build`, `os lint`, the `dataset` save door and the `object` save door (ADR-0144 "At build", ADR-0158 U7 R1). A dataset measure `sum` / `avg` / `min` / `max` over a field declared `currencyConfig: { currencyMode: 'record', currencyField }`, on the dataset's object or along a relationship path it `include`s (`order.amount`), is refused when no declared dimension groups by that `currencyField` on the object that declares the amount (`order.currency_code` for `order.amount`), and always when `currencyField` is a path to the parent's code; a measure over a `number` declared `unitConfig: { unitMode: 'record', unitField }` is refused when no declared dimension groups by that `unitField` on its object; and a `derived` `sum` / `difference` that combines such a quantity with a measure in another unit field, a `fixed` unit or no unit is refused. The compile answers `400 DATASET_INVALID` naming the measure, the field and the fix; the authoring rules report `measure-record-mode-ungrouped-refused` and `measure-derived-unit-mixed-refused` (new gating rules in `@objectstack/lint`, exported as `validateDatasetRecordModeMeasures`), and an active save or a publish through Studio, REST `/meta` or MCP answers 422 (a draft save stores the draft, and its verdict reports the refusal the publish will give). `DatasetSchema` is unchanged. No switch restores the old behaviour.
+  
+  - **Why.** A raw measure of this kind can never answer: every query of it was already refused (`400 INVALID_FIELD`), because a total that does not group by the code or unit field adds amounts in different currencies or quantities in different units. The dataset saved and compiled clean, so the author learned it only when a chart failed. The derived half is different: a derived `sum` / `difference` across units **did answer** on earlier versions once its operands' unit dimensions were selected, and the answer was wrong, since it adds bare numbers (10 KGM + 10 LBR answered 20, in no unit). Refusing it follows the maintainer's ruling on #36083 (ruling record 7622364296; ADR-0158 U7 R1 covers raw aggregates only), and it removes an answer that was served before.
+  - **Upgrade impact.** The refusal is the whole dataset: after upgrade a dataset carrying such a measure no longer compiles, so its other measures stop being served and it drops out of the dataset catalogue until the measure is fixed. Run `os validate` with the new CLI on the project before upgrading. Datasets stored only in an environment are not in the project: they surface at their first query, in the catalogue's defect log, or when they are next published. After upgrade, an object save that makes a field such a dataset totals `record`-mode (or re-points its code or unit field) is refused 422 naming that dataset, instead of silently taking the dataset down: add the grouping dimension to the dataset before the object edit. A dataset that was already ungrouped before the save does not block an unrelated object edit. Every door refuses it: an active save, the object's per-item publish, a package's "Publish all", and the draft verdict of the object draft, in a package or not. A "Publish all" whose batch also carries the dataset's grouping dimension publishes.
+  - **Not refused.** A measure grouped as above, a `count` or `count_distinct`, a measure over the home field, a `fixed`-unit or plain number, and a derived `ratio` or `product`.
+  
+  Fix, one of: add a dimension over the code or unit field to the dataset and select it with the measure, for one row per currency or unit; or, for one total in the home currency, point the measure at the amount's home field (`currencyConfig.homeAmount.field`; declare `homeAmount` first if it has none), which is the only fix for an amount whose currency follows its parent. For a derived sum across units, derive it from measures over the same unit field. `os explain measure-record-mode-ungrouped-refused` prints the rule, and `os migrate meta --from 18` lists the entry `dataset-record-mode-measure-ungrouped-refused`.
+- 5d5ecd3: fix!: a dataset, report or dashboard naming a field a disabled package adds saves, and its query tells a caller who may see that field which package to re-enable
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: added
+  Skills-docs: follow-up owed — #42138
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key is removed or retyped, no save door refuses what it accepted and no stored item is rewritten; what narrows is one request position at the analytics query door, a duration measure's from and to, which is now judged like a measure's field, and a refused query has no rewritten form for an upgrader to apply: its author re-enables the package or points the measure at a field the served object carries -->
+  
+  **BREAKING:** an analytics query whose duration measure's `duration.from` or `duration.to` names a field a disabled package adds is refused `400 INVALID_FIELD` at the query door, as a measure's `field` is.
+  
+  Disabling a package that adds fields to another object through `objectExtensions` withholds those fields from the served object. Datasets, reports and dashboards saved while the package was on keep naming them, and re-enabling the package serves them again.
+  
+  - **Before.** While the package was off, every save of such a body was refused `422 INVALID_METADATA` as if the field name were a typo, even a label rename: `dataset-field-unknown` on a dataset dimension or measure `field` or a duration measure's `duration.from` / `duration.to`, `dataset-filter-field-unknown` on a key of the dataset `filter` or a measure's `filter`, `dataset-include-unknown` on an `include` path through a relationship field the package adds, `report-filter-field-unknown` on a report's `runtimeFilter`, `widget-filter-field-unknown` on a dashboard widget's `filter`, and `dashboard-filter-field-unknown` on a dashboard's `dateRange`, `globalFilters` or `filterBindings` field. A dashboard tile on the dataset showed the analytics refusal `400 INVALID_FIELD` worded as a typo ("which object … does not have", "point its `field` at one of the object's fields, or remove the dimension", then the object's whole field list). Followed, that advice deletes the field that re-enabling the package would bring back.
+  - **Now.** The save doors for `dataset`, `report` and `dashboard` judge field names against the storage fold, as the `view` and `form` doors already did. A field the disabled package adds is accepted. A path through it now resolves, so `dataset-field-not-included`, `widget-filter-field-not-included`, `dashboard-filter-field-not-included` and `dashboard-filter-field-unprovisioned` judge it as they do with the package on. A name no package declares is still refused `422` by the same rule at the same path, with one exception: past a hop into the disabled package's own object, which the save door does not see, the leaf is not judged, as for any hop into an object it does not see. The analytics query over such a field is still refused, with the same envelope: `400 INVALID_FIELD` with the same `field`, `object` and `param`, or `400 DATASET_INVALID` for a dataset whose `include` walks a relationship field the package adds. For a caller the security service admits both to the object that owns the field (`canReadObject`, through the analytics read admission) and to that withheld field (`getMetadataReadableWithheldFields`), the two answers the object schema keeps a `_withheldFields` entry by, its sentence now names the disabled package, says that re-enabling it restores the read with no edit, and lists no fields. Every other caller keeps the sentence a field that does not exist gets, so it is not told the field exists. This covers a dimension, a time dimension, a measure's `field`, a duration measure's `duration.from` and `duration.to`, a `where` / `runtimeFilter` member, a field read through a relationship path, a dataset `include` and a hop through such a relationship field, on the query, dataset and SQL echo doors. A duration measure's `duration.from` and `duration.to` are judged at the query door like a measure's `field`. With the package on, nothing changes for valid columns. A misspelt `duration.from` or `duration.to`, with the package on or off, is refused at the query door `400 INVALID_FIELD` with `field`, `object` and `param: 'measures'` set and the typo sentence naming the slot.
+  - **`AnalyticsServiceConfig`** gains two optional members. `getWithheldExtensionFields` is the registry's reading of the fields each disabled package adds, keyed by field and naming the package. `getMetadataReadableWithheldFields` is the security service's answer for which of those names the caller may be told. `AnalyticsServicePlugin` wires both. A host that builds `AnalyticsService` by hand lacking either key, or lacking `admitObjectRead`, keeps the typo sentence. Nothing it refused before is now accepted.
+  
+  Flows, formulas, validation rules and every other type are still judged against the served object. Written while the package is off, they would read or write a value the served object does not carry.
+
+### Patch Changes
+
+- 8e1bdaf: fix(service-analytics)!: the ObjectQL `/analytics/sql` echo refuses a scalar comparison on a multi-value or JSON field, as the query does
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or public export changes, and no stored row is rewritten; what narrows is the SQL dry-run door's answer for a filter the query itself already refuses, whose refused request has no rewritten form -->
+  
+  Who sees it: a report author, or a script or AI agent, asking `POST /api/v1/analytics/sql` for the SQL of a query served by the ObjectQL strategy, whose filter compares a multi-value or JSON-stored field (a `tags` field, a `select` declared `multiple: true`, or a single-value media field still stored as JSON) with `$in`, `$nin`, `$eq`, implicit equality, `$ne`, an ordering, `$between` or `$startsWith` / `$endsWith` / `$icontains`.
+  
+  **BREAKING** for that dry run: it answered `200` with a plain statement such as `tags IN ($1)`, while the same query is refused `400 INVALID_FILTER` when it runs on a SQL or in-memory datasource, so the printed SQL described a query nothing runs. It now answers `400 INVALID_FILTER` with the sentence the native SQL strategy and the draft preview already give, naming the field and prescribing `$contains`.
+  
+  - **Before:** the native SQL strategy refused the filter and the ObjectQL strategy printed SQL for it, so one `/analytics/sql` request answered `400` or `200` depending on which strategy served the cube.
+  - **After:** both strategies refuse it with one sentence, on every dialect. On a MongoDB datasource, whose driver answers such a filter, the query keeps its answer and only the dry run refuses.
+  - Unchanged: `$contains` / `$notContains` and the null predicates on such a field, and every operator on a scalar field, still print SQL; `/analytics/query` is unchanged.
+  - To get SQL for such a filter, write it as a membership test (`{ tags: { $contains: 'a' } }`).
+- 72abbb5: fix(analytics): a `where` path whose second relationship hop names no field answers `400 INVALID_FIELD`, not a `403` naming an internal alias
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A relationship path in a query whose hop past the first names no field, such as `{"where": {"account.a.b": "z"}}` on an invoice cube, is now refused `400 INVALID_FIELD`, naming the object the hop leaves and the hop (`a` on the account object), as a one-hop miss (`account.nope`) already was. On a dataset door, a path the dataset does not declare in its `include` keeps that refusal, also `400 INVALID_FIELD`. Before, the read check judged the name the path resolver made up for the object past the unknown hop (`account__a`) and answered `403 PERMISSION_DENIED`, "reading "account__a" is not permitted", which sent the author to an admin for a grant that would not help. Nothing reaches the database in either case. A related object the caller may not read still answers its `403` first.
+- 1bd5051: fix(objectql, service-analytics): the restore refusal for a record deleted mid-approval says the delete ended that approval; the read-scope identifier refusal names the read scope
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **`@objectstack/objectql`.** A recycle-bin restore refused with `RESTORE_APPROVAL_CANCELLED` told the user "that approval was cancelled", which was wrong for one of its two shapes: a delete that came between two steps of an approval marks it abandoned, and cancels nothing. The message now says "the delete ended that approval", the wording the error-code docs and the client's JSDoc already use. The code, the status and the rest of the sentence are unchanged.
+  - **`@objectstack/service-analytics`.** On MySQL, a read scope whose identifiers cannot be quoted (an unterminated token) was refused with the statement exit's sentence wrapped in a second tag: `[read-scope-sql] [analytics] the compiled statement has …`. It now reads `[read-scope-sql] the compiled read scope has an unterminated TOKEN at offset N, so its identifiers cannot be quoted for MySQL; the query was NOT run (fail-closed).` The code (`READ_SCOPE_COMPILE_FAILED`) and status (500) are unchanged, and a thrown value that is not an `Error` is now reported by its string form instead of as `undefined`. The header of the identifier-quote module now says what its walk does: its comment arms are ANSI's, not MySQL's, and its rule that a double-quoted token is an identifier rests on the cube column-reference rule and the in-repo driver hook.
+- dc69f0d: fix(service-analytics): dataset and cube queries run on MySQL — identifiers are quoted with backticks there, and MySQL's rows are read correctly
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On MySQL, every analytics query answered 500 `DATABASE_ERROR` (`ER_PARSE_ERROR`): the native-SQL statement wrote identifiers ANSI-style, `"name"`, and MySQL's stock `sql_mode` (no `ANSI_QUOTES`) reads that as a string literal. Dashboards, chart reports, Setup › System Overview and dataset questions all failed there, while PostgreSQL and SQLite worked.
+  
+  - The native-SQL statement, and the read scope `compileScopedFilterToSql` returns when it is told the dialect is `mysql`, now quote every identifier with backticks on MySQL. `/api/v1/analytics/sql` echoes the same MySQL statement that runs. SQLite, PostgreSQL and SQL Server statements are byte-identical to before.
+  - The raw-SQL bridge now reads mysql2's `[rows, fields]` answer as its rows. Before, once a statement parsed, a MySQL query answered 200 with two empty rows in place of its result.
+  
+  A host that wires its own `executeRawSql` against MySQL and names no `sqlDialect` still gets ANSI quotes: the statement is quoted for the dialect the `sqlDialect` hook names, which the plugin fills in from the driver by default.
+- 04ce6f1: Clause-②: no
+  Metadata-protocol: none
+  
+  On MySQL, the SQL echo of a query served by the ObjectQL face (the `sql` field of an analytics answer and `POST /api/v1/analytics/sql`) is now spelt in backtick identifiers throughout. Before, a read-scoped query echoed a backtick read-scope predicate inside a statement whose other identifiers were double-quoted, which a stock MySQL server reads as string literals. The echo is now lowered at its exit with the same identifier lowering the native face applies to the statement it runs. Every other dialect echoes the same bytes as before, and nothing executed changes.
+- a77f7aa: fix(mcp): a record read refused by field-level security no longer tells the agent the data "is not recorded", and the aggregate field refusal carries a `userMessage`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  What widens: (a) `@objectstack/spec` `BUILTIN_OPERATION_MESSAGES` gains `aggregate_field_not_readable` (en / zh-CN / ja-JP / es-ES); (b) an MCP record-read refusal answered 403 may now carry the existing `withheldFields` / `withheldFieldsNote` members. Dropping `notRecorded` / `ifNotRecorded` from 403 refusals is not a narrowing: it corrects a false statement (an FLS-hidden field reported as "not recorded"), and removes no capability a caller could rely on.
+  
+  Before, a member whose `salary` field is hidden by field-level security asked `aggregate_records` for `sum(salary)`, or `query_records` to filter or sort on it. The call was refused `403 PERMISSION_DENIED`, as it should be. But the refusal also carried `notRecorded` and an `ifNotRecorded` sentence telling the agent to say the data is not recorded. The data is recorded; this person may not read it.
+  
+  - **`query_records`, `aggregate_records`, `get_record`, `get_record_context` (`@objectstack/mcp`).** A refusal the data door answers `403` never carries `notRecorded` / `ifNotRecorded`: a permission refusal says nothing about what is recorded. When such a refusal names a field the caller's own schema lists but may not read (a caller exempt from schema masking, such as the built-in administrator), the refusal names it in `withheldFields`, the read path's member, with a `withheldFieldsNote` that says to call it not visible, never not recorded. A field removed from the caller's schema is still named nowhere. A refusal that is not a `403` (`INVALID_FIELD`, `OBJECT_NOT_FOUND`) carries `notRecorded` as before.
+  - **The aggregate refusal (`@objectstack/plugin-security`, and the analytics, approvals and audit gates that answer in its words).** "Field read denied: not permitted to aggregate" now carries a `userMessage` in the caller's language, as the filter and sort refusal already did. The sentence is the new catalog key `aggregate_field_not_readable` (`@objectstack/spec`, en / zh-CN / ja-JP / es-ES), and it names no field. Code, status and `message` are unchanged.
+  
+  `content/docs/ai/connect-mcp.mdx` now states the one exception to "`describe_object` lists only the fields the caller can read": a caller holding `manage_metadata`, `studio.access` or `setup.access` is served the whole definition on `describe_object` and `GET /api/v1/meta/object/:name` alike (ADR-0106 D4), while their own field permission still decides what they read.
+- 36948e8: fix(service-analytics): harden dimension names in generated statements
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The native SQL strategy writes every cube dimension and measure name, order key and table name into its generated statements as a quoted identifier, with any embedded quote doubled, so a declared name always reads as that one name; the ObjectQL strategy's SQL echo (`/analytics/sql`) writes its aliases and table the same way.
+- 6386b11: fix(service-analytics): the draft preview reads each pending seed by its package
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A dataset query with `previewDrafts` charts the rows of the object's pending seed drafts. It read each draft by name alone and took any failure as "no pending draft". So where two packages each held a draft seed of one name, the read was refused and both seeds' rows were missing from the preview, with no message. A draft in one package was missing the same way beside a published seed of the same name in another package, or beside a draft in a disabled one.
+  
+  The preview now reads each draft by the package the metadata list says holds it, so every package's rows are charted. Only a seed with no pending draft is passed over. Any other failure of the draft read is logged as a warning and the query answers from live data, instead of from a preview missing that seed.
+- f887ed7: fix(service-analytics,runtime): `query_dataset`'s source line states the filter, and `list_actions` marks an update its caller cannot make
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **`query_dataset`.** `sourceLine`, the sentence an agent cites as the answer's source, left out the `runtimeFilter` the figure was computed under, so the same metric for two quarters was cited by one identical line. The line now ends with that filter, as compact JSON: operators, values and relative-date tokens exactly as the caller sent them, and a field shown by its label when a dimension of the dataset labels it (its own name otherwise). A filter that would take the line past 280 characters is cut and ends in `…`; `provenance.runtimeFilter` still carries it whole. With no filter the line is what it was.
+  - **`list_actions`.** An `operation: 'update'` action on an object the caller has no edit permission on was listed as runnable, and `run_action` then refused it `403` `PERMISSION_DENIED`. It is now listed with `unavailable: { code: 'PERMISSION_DENIED', reason }`, `reason` being the refusal's sentence in the caller's language. The action is still listed, and what `run_action` answers is unchanged. A refusal that depends on the record (row-level access) is not marked: `run_action` answers it when a record is named. Nothing is marked when the security service cannot answer.
+- 66abe4e: fix(service-analytics): `query_dataset`'s source line states the row restriction and the date window behind the figure
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **Row restriction.** Two people with different row-level access got two totals for one metric, cited by one identical `sourceLine`. The line now ends by saying that the figures cover only the records this caller may see, in the caller's language, when a row-level restriction applied to an object the answer was computed from. A caller nothing restricts is not told so. Platform records that carry a read gate of their own, such as the audit log, are always cited with that sentence, because the gate does not report whom it narrowed. In a deployment that separates organizations, the organization boundary is such a restriction.
+  - **Date window.** A window sent as `selection.timeDimensions[].dateRange` narrowed the figure and was not stated. The line now names it by the date's label, with the bounds, preset name or date tokens as sent.
+  - **Grouping.** A date dimension sent only as a window was listed under "grouped by", although the answer is not grouped by it. The line no longer says so; `provenance.dimensions` is unchanged.
+  - **Schema text.** The description of `QueryDatasetOutputSchema.sourceLine` says what the line is composed from. No key and no accepted value changed.
+  - **`@objectstack/mcp`, type documentation.** The comment on the exported `McpActionSummary.unavailable` names the edit permission among the reasons an action is marked. No type and no behavior changed.
+- dd8bc92: fix(service-analytics): a report or chart grouped by a currency, number or percent field answers numbers on MySQL and PostgreSQL
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On MySQL and PostgreSQL a dataset query grouped by a `currency`, `number` or `percent` field answered the group key as a string with 30 decimals (`"90000.000000000000000000000000000000"`), in the rows and in the drill values, and a chart printed it as its label. SQLite answered `90000`.
+  
+  The native SQL path now presents a dimension over a declared numeric column as a JSON number on every database, a column of a joined object included, by the same rule it already applied to measures and the rule the engine path applies to its own group keys. `null` stays `null`. A key with more digits than a double holds answers the nearest double, as a measure does. Text, date and datetime dimensions are unchanged, and a text column keeps its text (`"007"`) even under a dimension declared `number`.
+  
+  A client that parsed the string with `Number(…)` reads the same value as before.
+- 1a44249: fix(service-analytics): a report grouped by the record id answers each record's own id, and its drill-down opens that record
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A dataset query grouped by `id` on the native SQL path could answer an id that belongs to another record, or to none. Both cases were measured on SQLite, PostgreSQL 16 and MySQL 8.0, over objects whose tables the platform owns:
+  
+  - Where the object declares `id` a number, ids past 2^53 were rounded: the groups of `9007199254740992` and `9007199254740993` both answered `9007199254740992`, and the drill-down filter on that number was refused with `400 INVALID_FILTER`. Each group now answers what the record's own read answers: a number while a number holds the id exactly, else its digits as a string (`"9007199254740993"`). The `id` of a joined object, and `min` / `max` over `id`, follow the same rule.
+  - Where the object declares no `id`, a dimension over it with `type: 'number'` turned the ids `"0010"` and `"10"` both into `10`. A dimension over a named column with no declaration now answers the value as the database returns it. The dimension's own `type: 'number'` still decides for a SQL expression.
+  
+  The second rule holds for every undeclared column, not `id` alone: on PostgreSQL and MySQL a `decimal` column that the object does not declare answers its text again. Declare the field with a numeric type to read it as a number.
+  
+  Reports over an external object are unchanged. They run on the engine path, which already answered the exact id.
+  
+  `@objectstack/core` exports `presentRecordKey`, the rule the SQL driver already applied to `id` and now shares with analytics.
+- ccd952c: fix(service-analytics): a report over an external table finds the related record when the database client answers the lookup as text
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A lookup column of an external table can come back as text (`"7"`) while the related record's numeric `id` comes back as the number `7`: on PostgreSQL for `bigint` and `decimal` columns, on MySQL for `decimal`. A dataset query compared the two by type and missed the record. Measured on live PostgreSQL 16 and MySQL 8.0:
+  
+  - Grouped by a field of the related record (`parent.title`), such records all fell into one `"(restricted)"` group, as if the reader lacked access. Each now answers its own value.
+  - Grouped by the lookup itself (`parent`), the group showed the stored id instead of the record's name, and sorting by it sorted by the id. Both now use the name.
+  
+  A related record hidden by a read rule still answers `"(restricted)"` and is still counted. Text keys such as `"0010"` and `"10"` stay two records. What the record API answers for a lookup is unchanged.
+- 3894020: fix(spec,service-analytics,plugin-chatbot): a metric answer's "How this was computed" says whose records it covers and which dates
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  Skills-docs: none — `skills/objectstack-ask` cites the answer's `sourceLine`, whose words are unchanged; no skill page lists the members of `provenance`
+  
+  When the assistant answers with a governed metric, two people can get two different numbers, because each sees only the records they may see. The "How this was computed" block under the answer now says "Only records visible to you" when that applies, in every console language, and says nothing when it does not. It also shows the date window the question was answered over, next to the filter, and no longer says "No filter added to the dataset definition" when there was one.
+  
+  `query_dataset`'s `provenance` (`DatasetProvenanceSchema`) gains two optional members, and both are left out when they do not apply:
+  
+  - `scope`: `visible_to_you` or `all_records`, the words an object query's `source` already uses.
+  - `dateRanges`: one `{ name, label, dateRange }` per `selection.timeDimensions[]` entry that carries a `dateRange`, as sent.
+  
+  A date dimension that only bounds the figures is now in `dateRanges` and no longer in `provenance.dimensions`, so the block does not call it a grouping. `sourceLine` reads as before. Nothing to change on upgrade: an answer stored without the new members still draws.
+- c1b94e0: fix(service-analytics): charts, reports and dashboard filters grouped by a lookup show the related record's name when that name is a formula.
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A dataset grouped by a lookup to an object titled by a formula (a contact's full name, for example) labelled each group with the stored record id. The analytics service now reads the title from the related records, once for all the groups, as the person asking. A title that person may not read on the record is still not shown: the group keeps the id. A record whose title is blank keeps its id too.
+  
+  `pickDisplayField` answers the record's title field by the same rule as every other screen (`resolveDisplayField` in `@objectstack/spec/data`), and never the platform's own `queue` column. Its answer can now be a `formula` field, which an aggregate cannot group by.
+  
+  A dashboard filter over such a lookup lists the names as well. When it holds more options than one read brings back, the search box covers the options that were loaded and says that there may be more, because the server cannot search a formula.
+- b1961a3: fix(service-analytics)!: the analytics doors judge a credential-typed field by the data door's rule
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or public export changes, and no stored row is rewritten; what narrows is the answer of a query door, whose refused request has no rewritten form -->
+  
+  **BREAKING** for a query or dataset that names a `secret` or `password` field as a dimension, a time dimension, a measure's input, an order key or in a filter — as the field compared (an empty list included), as the `{ $field }` another field is compared with, or inside a condition on a related record — directly or through a lookup. It is refused `400 INVALID_FIELD`, naming the object and the field: the answer `POST /api/v1/data/:object/query` gives for the same field (ADR-0100). The rule holds for every caller, on `/analytics/query`, `/analytics/sql`, `/analytics/dataset/query`, its batch form, a draft preview and the MCP dataset tools.
+  
+  - A `{ $field }` comparand is judged like every other field a query names: one that names an `internal: true` field, or a field the caller may not read, is refused with that field's own answer.
+  - A condition on a related record (`{ owner: { region: 'NA' } }`), through any reference field (`lookup`, `master_detail`, `user`, `tree`), asks the related object's API exposure first, as the data door does, then the caller's read grant on it, so one on an object the API does not serve is refused with that object's own answer.
+  - A draft preview reads a dataset's filters as the published dataset does: a filter key is the object's field even when a dimension or measure shares its name, and a filter the published dataset refuses is refused in the preview. A preview that filtered on such a key could show other numbers than the published dataset.
+  - Still served: a count over the object, every other field, and a has-a-value check on the credential field in a filter (`{ pin: null }`, `$null`, `$exists`, `$empty`).
+  - A saved dataset that names such a field keeps loading and answers its other members. Selecting the member, or any query of a dataset whose own `filter` compares the field, is refused naming the field, and `list_datasets` leaves the member out. Point the member at another field, or make the filter a has-a-value check.
+- 073f719: fix(service-analytics): every analytics door asks the caller's read admission before it judges a field
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **The read admission comes first.** `POST /analytics/query`, `POST /analytics/sql` and `POST /analytics/dataset/query` (the draft preview included) ask whether the caller may read each object the request names, related and included objects among them, before they judge a member of the request or compile the dataset. A caller who may not read one of them gets `403 PERMISSION_DENIED` naming the object, whatever fields the request names; a permission check that could not decide still answers `503 SERVICE_UNAVAILABLE`.
+  - **Unchanged for a caller who may read the objects.** A field the object does not have is still refused `400 INVALID_FIELD` with the object's known fields and the spelling hint, and a dataset that does not compile is still refused `400 DATASET_INVALID` with its reason. A name that is neither a cube nor an object still answers `404 CUBE_NOT_FOUND` to every caller.
+- bdd12c5: Clause-②: no
+  Metadata-protocol: none
+  
+  `$contains` / `$notContains` on a single-value `image` / `file` field now answer the same way on the dataset door's native SQL face and the draft preview as on the data door and the ObjectQL face, on a deployment whose media columns have not moved yet (the driver still stores such a field as a JSON string). There the operator asks membership, as the data door always did: a single JSON string has no member, so `$contains` matches no row and `$notContains` every row. Before, the native face ran a text match over the stored JSON text and the preview over the drafted id, so `{ "pic": { "$contains": "file" } }` counted every row holding a file on those two faces and none on the other two. On a datasource dialect with no JSON membership construct (an unknown one, SQL Server), the native face answers the same constants instead of the text match, so it still answers there. Once the media columns have moved, every face keeps the substring test over the bare id, unchanged.
+- 14f572c: fix(analytics): a refused measure's `Valid measures:` list offers the dataset's duration measures
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A dataset query refused because a measure reads a column the object does not have now also lists the dataset's working
+  duration measures under `Valid measures:`. That list no longer names a measure whose own column is missing or belongs
+  to a disabled package. The refusal's code, status and fields are unchanged.
+- ec40424: Clause-②: no
+  Metadata-protocol: none
+  
+  A refused MySQL identifier-quote lowering of an analytics statement or read scope now writes one server-side `error` line that names the object (and the alias or cube), the offset, the text's length and a bounded excerpt of the refused text around the offset, so an operator can find the offending token. The message returned to the caller is unchanged and still carries no statement text.
+- 764d2c9: fix(analytics): a read-scope leaf on a single-value media column the storing driver keeps as JSON is refused, never compiled as a scalar comparison
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) a read scope is computed at request time from sharing rules and permission sets; no authored key, schema or stored row changes, so there is nothing for the ledger to convert -->
+  
+  **BREAKING** accept-set narrowing of the analytics read-scope compiler: a read-scope leaf it compiled before is now refused on the columns named below. No authored key or stored row changes, and no switch restores the old behaviour.
+  
+  Who sees it: an operator whose row-level read scope reaches the analytics native-SQL face or the `/analytics/sql` echo, on a SQL deployment whose single-value media columns (`file`, `image`, `avatar`, `video`, `audio`) are still stored as JSON.
+  
+  - **The read-scope compiler checks a comparand's type for single-value media columns too.** A read-scope leaf that compares a scalar (`=`, `$ne`, `$in`, `$nin`, the orderings, `$between`, the text-prefix operators) against a single-value media column the storing driver still keeps as JSON is refused with `READ_SCOPE_COMPILE_FAILED` / 500, before any statement runs, as the same leaf on a field declared multi-valued or JSON-stored already is. The `where` door refuses the same leaves on the same columns. The null tests and an empty `$in` keep compiling; a host whose driver cannot name the column's storage is not judged.
+  
+  Fix: move the media columns (the ADR-0104 media-column move), after which the column holds the bare id and these comparisons compile again.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [0a131f8]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [4871475]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [103c54b]
+- Updated dependencies [83697e6]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [585275d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [7501e72]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [9b3088c]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [b535805]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [dc975f3]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [5113048]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [b0396a2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a60d89]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/types@19.1.0
+
 ## 19.0.0
 
 ### Patch Changes

@@ -1,5 +1,757 @@
 # @objectstack/plugin-audit
 
+## 19.1.0
+
+### Minor Changes
+
+- f6406c8: feat(auth)!: an OIDC provider may declare `linkByIdentity`; an explicit link checks the address, and plugin-auth owns `allowDifferentEmails`
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: added
+  Skills-docs: none — no skill under `skills/` teaches account linking, `accountLinking` or `/link-social`; content/docs/permissions/sso.mdx and content/docs/kernel/runtime-services/audit-service.mdx are updated in this change
+  
+  An `oidcProviders` entry (`OidcProviderConfig`) may now carry `linkByIdentity: true` (ADR-0166 D1). Such a provider identifies a person by the provider's own account id rather than by an email address — an enterprise IM directory whose address is missing, unverified or a placeholder. It reaches a person only through a binding the person made while signed in:
+  
+  ```ts
+  oidcProviders: [
+    {
+      providerId: 'corp_im',
+      name: 'Corp IM',
+      clientId: '…',
+      clientSecret: '…',
+      discoveryUrl: 'https://im.example.com/.well-known/openid-configuration',
+      linkByIdentity: true,
+      disableSignUp: true, // required with linkByIdentity
+    },
+  ],
+  ```
+  
+  - **Only an explicit link binds.** A signed-in person's `link-social` (redirect form) binds the provider's account id to them whatever address the provider reports, and the person's own address is left as it was. A sign-in through the provider with no binding is refused: with `account_not_linked` when its address matches an account (even a verified one the provider vouches for), and with `signup_disabled` when it matches no one.
+  - **Auto-trusted.** A declaring provider joins `accountLinking.trustedProviders`.
+  - **Refused at start.** `linkByIdentity` without `disableSignUp: true`, a non-boolean `linkByIdentity`, `linkByIdentity` on the platform IdP (`objectstack-cloud`), a declaring provider id that more than one `oidcProviders` entry carries, and a declaring provider id that is also a `socialProviders` key are refused when the auth manager is built and when a config patch is applied.
+  
+  **BREAKING** accept-set narrowing of plugin-auth's account linking, for hosts and API callers:
+  
+  1. **`account.accountLinking.allowDifferentEmails` is refused at any value.** plugin-auth now pins it to `true` and enforces the address rule itself, so a host that sets it (even to `false`) fails at start with an error naming ADR-0166 D1 rule 3.
+  2. **An explicit link through a provider that does not declare `linkByIdentity` must report the account's own address.** The check runs on every `link-account`, case-insensitively, and fails closed: a different address is refused with `email_does_not_match`, a missing or empty address with `email_does_not_match`, and an unreadable OAuth state or stored address with `validation_failed`. Before, a host that set `allowDifferentEmails: true` let any provider bind an account under a different address. The address is compared before the vendor's trust check, so a link that is both of another address and not vouched for now answers `email_does_not_match` where it answered `unable_to_link_account`.
+  3. **The id-token form of `POST /link-social` (a body with `idToken`) is refused** with 400 `ACCOUNT_LINK_ID_TOKEN_REFUSED`, for every provider, over HTTP and through `auth.api.linkSocialAccount`. The vendor's id-token link never runs the address check, so it cannot be kept. The redirect form (no `idToken`) is unchanged.
+  
+  **Audit.** A binding writes `identity_linked` when an account row of a social or OIDC provider is created, and `identity_unlinked` when a person removes one through `/unlink-account`; both are `sys_audit_log` rows on the person (`sys_user`), in the `auth_events` filter.
+  
+  Migration (host code, not metadata):
+  
+  - `account: { accountLinking: { allowDifferentEmails: … } }` → remove the key. If it was there so that a provider with unreliable addresses could bind, declare `linkByIdentity: true` and `disableSignUp: true` on that provider's `oidcProviders` entry instead. A built-in `socialProviders` provider or an SSO connection has no replacement: through those, a link must carry the account's own address.
+  - `POST /link-social` with `{ provider, idToken: { token, … } }` → send `{ provider, callbackURL }` and follow the redirect it returns.
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no metadata an author writes is refused or rewritten: `linkByIdentity` is a new optional key, and what narrows is host code (`account.accountLinking`, a better-auth option that no Zod schema or stored row carries) and an HTTP request body, neither of which `objectstack migrate meta` can reach -->
+
+### Patch Changes
+
+- e0afdad: fix(setup): the audit log opens on people's actions, the unused time zone field is hidden, and settings help leads with a plain sentence
+  
+  - Audit log: the default view is now "People's actions" (rows with a user). Rows a service or the system wrote are listed by "All, including system events", the view switcher being the toggle (ADR-0047 §3.4a). Nothing is deleted or hidden from the API.
+  - Business unit and Organization: the Timezone field is hidden from forms and lists. The column stays; the organization's working timezone is set under Settings → Localization.
+  - Authentication, Access policy and Localization: the help of five fields (allowed IP ranges twice, timezone, language, currency) opens with what the field does, and names the standard and its example after it.
+  
+  Clause-②: no
+- f4c6c63: fix(objectql): a stalled connection no longer hangs the taking of a database session lock
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The database session lock (the schema-migration lock and the audit seal lock ride on it) already gave a held lock's session `DATABASE_SESSION_LOCK_ANSWER_MS` (10 s) to answer its liveness probe, its unlock and its close. The statements sent to TAKE the lock had no bound, so a connection stalled half-open (no reply and no reset) hung the sealer pass, an `os migrate audit-* --apply` run or a migrator before it held anything, silently and for good.
+  
+  Each of those statements now gets the same 10 s: the run's marker, the try, the check that the run already holds the lock on that database, and Postgres's `lock_timeout` setting. The blocking wait keeps its own timeout, which the database still decides (`lock_timeout` on Postgres, `GET_LOCK`'s whole seconds on MySQL), and is bounded on top of it by that wait plus 10 s.
+  
+  A statement the session leaves unanswered is read as "not taken": the session is closed, nothing runs under the lock, and the taker fails with a line naming the stalled connection and the statement, for example `The Postgres session opened to take the lock 'objectstack:audit-seal' stopped answering: the try for the lock had no answer after 10000 ms, ...`. It is never read as free, never as held by another session, and never as the caller's wait refusal. The sealer logs the failed pass at `error` and writes no checkpoint; `os migrate audit-* --apply` and `os migrate apply` print the line and exit non-zero.
+  
+  A live session answers each statement in milliseconds, so it waits exactly as long as before. Nothing an author can write changes, and no export is added or changed.
+- 085ad99: Clause-②: no
+  Metadata-protocol: none
+  
+  The activity feed now reads a long rich text, HTML or markdown change as words before it shortens it. A value heavy with markup (mention chips, inline styles, long link addresses) keeps every word the length limit allows, and a value whose first tag runs past the limit (an inline image, a long style attribute) shows its words instead of a lone ellipsis. This holds for the stored one-line summary and for the change line a record page draws. A shortened side is kept as markup that reads back to exactly those words, so each face still reads it once. Values within the limit, and rows already written, are unchanged.
+- ba75be8: fix(plugin-audit): an activity summary stores a rich text, html or markdown change as plain text
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A tracked change to a `richtext`, `html` or `markdown` field used to land in `sys_activity.summary` as raw markup, so an API reader, a notice or an AI answer reading the summary saw tags and markdown syntax. The summary sentence is now composed from the words a reader sees: tags and syntax out, line breaks kept, and a value that reads as nothing (an empty paragraph) as the existing empty marker `∅`; a milestone sentence interpolates a rich token the same way, and one that reads as nothing interpolates nothing. The reading is chosen by the field's declared type; a `textarea` holding markup-shaped text keeps it. The stored summary code keeps each side's value as written, so the console, which reads that side once when it draws the change, still draws it once.
+  
+  The plain-text reading objectui's change line already used (`fieldValuePlainText`, with `htmlToPlainText`, `markdownToPlainText` and `PLAIN_TEXT_READING_OF_TYPE`) moves to `@objectstack/spec/data`, so the summary and the console's change line take the same reading, each exactly once. `@object-ui/plugin-detail` re-exports it from there under the same names.
+  
+  Rows written before this change are not rewritten.
+- 7d8a50a: feat(approvals): an approval request carries the prior values and the reading of the record as it opened, served as the snapshot is
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  `sys_approval_request` gains `prior_values_json` (ADR-0019 R3 and R8): the values the fields the run's triggering update changed held before that update, the record as the request opened, and the record as the request was sent back. The approval request row (`ApprovalRequestRow`) serves them as `prior_values`, `opening_reading` and `send_back_reading`. `prior_values` is `null` when the request holds none (the run was not started by an update of this record) and absent on a request opened before the column; `{}` is an update that changed nothing the set holds, or, as served, a set every field of which is withheld from the reader. Each value is narrowed per reader by the same field-level answer as the snapshot (`payload`), on the generic data door as on the approvals door: `prior_values_json` is served under the reader's field-level redaction on every read, whatever columns the read projects. Prior values are withheld whenever the reader's field answer is unavailable: on both doors, a reader for whom no field-level answer can be had, or whose redaction fails, is served none of the three; a system read is served them whole.
+  
+  The description of `payload_json` now says what it is: the run's own copy of the record, taken when the run started and the same on every request of the run. At a later step or round the record as that request opened is `opening_reading`.
+  
+  Every place that guarded the snapshot column alone now guards `prior_values_json` with it. On the generic data door, a reader withheld a field of the subject record who filters, sorts, searches or groups requests by `prior_values_json` is refused with `PERMISSION_DENIED` / 403, as for `payload_json`; the refusal names the column the query named. A query over the prior values follows the same withholding rule as their serving: a non-system reader for whom no field-level answer can be had is refused it the same way, while a query naming only `payload_json` is judged as before and a system read is not judged. The approvals door's `listRequests` and `getRequest` narrow the three readings per reader with the snapshot. `@objectstack/plugin-audit` omits `prior_values_json` from the audit log and activity copies of a request, as it omits `payload_json` (`SIDE_COPY_COLUMNS`).
+  
+  What a request writes, and when. The first request of an approval takes the prior values from the update that started its run: the fields that save changed, without the status field the approval mirrors onto, formula, summary and autonumber fields, credential-class and `internal` fields, and the engine's stamps. A request opened in a `subflow` under that run holds them too. A run started by a create, a manual submit, an action, an API call, a schedule, or a `map` item over another record holds none (`null`). Every later step and every later round of the same approval carries the set: each opening carries the sets of every earlier request of the approval merged, a field held on more than one keeping its earliest-held value, so a revision's growth reaches the next round whichever step the resubmission re-enters. Each request keeps its own reading of the stored record as it opens. A send-back keeps the reading as the revise window opens, and a resubmit or a recall from the window adds each field first changed inside the window, with the value it held when the window opened. A value the set already holds never changes. Nothing is restored yet: these values are recorded and served only.
+- 0302b6c: Clause-②: yes
+  Metadata-protocol: none
+  
+  An agent run's write can now be told apart from a chat's in the audit log (ADR-0164 D6). `ExecutionContext.performedBy` gains an optional `runId`: the id of the run record the server opened when a person ran an agent on a record, set beside `agentId` and never for a chat turn. The engine copies it to hooks as `HookContext.provenance.performedByRunId`, and the record-write audit writer records it as `sys_audit_log.metadata.agent_run_id`, only when the in-product agent is the recorded performer (the same rule as `conversation_id`); the action-invocation, data-export and dataset-query rows carry it by the same shared rule, and a lowered hook body sees it on `ctx.provenance` like the other marks. `performedBy.agentId`'s contract text now covers an agent run as well as a chat. Nothing changes for a write without `runId`, and an OAuth client row never carries it. No producer in this repository sets `runId` yet; the hosted agent run is the first.
+- 3f55ac0: fix(plugin-audit): an audit log entry page whose values are held back says so
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The `sys_audit_log` entry page (`sys_audit_log_detail`) now shows an info banner on a create, update or delete row that is served with neither `old_value` nor `new_value`. That is the row the ledger's read gate serves when the object it is about is not available in this environment: its values are withheld, the Changes section is then empty and hidden, and the Old / New columns of the "Changes to the same record" list are blank. The banner carries the same sentence as the Setup Audit Log drawer: the object is not available in this environment, so the values recorded on this row are not shown, and they remain stored in the audit log. It names no value, and every row served with its values (a create row's `null` old value included, and a row narrowed by field permissions) renders as before.
+  
+  The banner is drawn on the authored full page, which the Console uses on desktop widths. On a phone, and in a drawer or split pane, the Console draws the standard record page, which does not carry it.
+- 007b1a9: feat(activity): a record's activity feed names the AI employee and the agent run behind a write
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  What widens (published surface, no metadata an author writes): every `@object-ui/i18n` locale gains the `detail.agentActor` and `detail.agentRun` keys (`TranslationKeys` is `typeof en`, so both keys are published), and the exported `activityRowToFeedItem` (`@object-ui/plugin-detail`) gains an optional fifth parameter, the translated agent-actor templates; callers that pass four arguments read as before.
+  
+  - **Writer (`@objectstack/plugin-audit`).** When the in-product agent is the recorded performer of a record write, the `sys_activity` row's `metadata` now also carries `performed_by_name`: the agent's display label as the writer read it from the engine's metadata registry, beside the agent's name in `performed_by`. It is a snapshot, like `impersonated_by_name`, so a later rename leaves the row as it was. An MCP OAuth client's write, and a write with no performer, carry no such key; the `sys_audit_log` row is unchanged.
+  - **Feed (`@object-ui/plugin-detail`, `@object-ui/app-shell`).** A row whose `metadata` names an in-product agent (`performed_by` with an `agent_run_id`, `conversation_id` or `confirmation_id`) reads "AI employee LABEL (as USER) · run RUN_ID" in the `record:activity` block and on the console record page, where USER is who the write ran as (the signed-in person for a test-panel run, the AI service account for a background run). A chat write has no run part. A row written before the label was snapshotted shows the agent's name instead. Only a row the platform wrote is read this way: an entry app code added through `ctx.activity.append` (its `origin` names the body that wrote it) keeps its plain actor line even when its `metadata` carries the performer keys. Every other row reads as before.
+  - **Strings (`@object-ui/i18n`).** `detail.agentActor` and `detail.agentRun` in every built-in locale.
+- d3a5b8f: fix(plugin-audit): a record's activity row now names the agent and the run when an AI employee writes back
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When an agent run wrote to a record, its compliance row in `sys_audit_log` named the agent (`performed_by`), the account it ran as (`on_behalf_of`) and the run (`agent_run_id`), but the `sys_activity` row the record's activity feed reads named only the account. The feed credited the write to the signed-in person (a test-panel run) or to the AI service account (a background run), and nothing on the row said which agent or which run made it.
+  
+  The activity row now carries the same performer keys in its `metadata`, by the same rule the ledger row uses, so the two rows always agree. A write with no performer (a person's own edit) carries none of them, as before. No field is added to `sys_activity` and nothing an author can write changes; rows written before this release keep their old shape.
+- a77f7aa: fix(mcp): a record read refused by field-level security no longer tells the agent the data "is not recorded", and the aggregate field refusal carries a `userMessage`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  What widens: (a) `@objectstack/spec` `BUILTIN_OPERATION_MESSAGES` gains `aggregate_field_not_readable` (en / zh-CN / ja-JP / es-ES); (b) an MCP record-read refusal answered 403 may now carry the existing `withheldFields` / `withheldFieldsNote` members. Dropping `notRecorded` / `ifNotRecorded` from 403 refusals is not a narrowing: it corrects a false statement (an FLS-hidden field reported as "not recorded"), and removes no capability a caller could rely on.
+  
+  Before, a member whose `salary` field is hidden by field-level security asked `aggregate_records` for `sum(salary)`, or `query_records` to filter or sort on it. The call was refused `403 PERMISSION_DENIED`, as it should be. But the refusal also carried `notRecorded` and an `ifNotRecorded` sentence telling the agent to say the data is not recorded. The data is recorded; this person may not read it.
+  
+  - **`query_records`, `aggregate_records`, `get_record`, `get_record_context` (`@objectstack/mcp`).** A refusal the data door answers `403` never carries `notRecorded` / `ifNotRecorded`: a permission refusal says nothing about what is recorded. When such a refusal names a field the caller's own schema lists but may not read (a caller exempt from schema masking, such as the built-in administrator), the refusal names it in `withheldFields`, the read path's member, with a `withheldFieldsNote` that says to call it not visible, never not recorded. A field removed from the caller's schema is still named nowhere. A refusal that is not a `403` (`INVALID_FIELD`, `OBJECT_NOT_FOUND`) carries `notRecorded` as before.
+  - **The aggregate refusal (`@objectstack/plugin-security`, and the analytics, approvals and audit gates that answer in its words).** "Field read denied: not permitted to aggregate" now carries a `userMessage` in the caller's language, as the filter and sort refusal already did. The sentence is the new catalog key `aggregate_field_not_readable` (`@objectstack/spec`, en / zh-CN / ja-JP / es-ES), and it names no field. Code, status and `message` are unchanged.
+  
+  `content/docs/ai/connect-mcp.mdx` now states the one exception to "`describe_object` lists only the fields the caller can read": a caller holding `manage_metadata`, `studio.access` or `setup.access` is served the whole definition on `describe_object` and `GET /api/v1/meta/object/:name` alike (ADR-0106 D4), while their own field permission still decides what they read.
+- d7e803b: fix(audit): the audit log names who purged a recycle-bin entry and who emptied an object's bin
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Deleting a record and restoring it each left an audit row naming the person; removing it for good left none. `DELETE /api/v1/data/OBJECT/recycle-bin/ENTRY` and `DELETE /api/v1/data/OBJECT/recycle-bin` now each write one `sys_audit_log` row with the new action `purge` ("Permanent Delete", labelled in 11 languages), listed by the `recent`, `writes_only` and `all_events` views. A purge names the deleted record, and its `metadata` holds the event `recycle_bin.purge`, the entry id and how many rows the entry held. An empty names the object, and its `metadata` holds the event `recycle_bin.empty` and the number of entries removed. Neither row carries a value of a deleted record. A call that removed nothing or was refused writes no row, the retention sweep's removal of an expired entry stays unrecorded, and a permanent delete that skips the bin keeps its one `delete` row. An audit row that cannot be written is logged at `error` and never fails the removal.
+  
+  For a middleware author: the engine's `purge` dispatch of the two recycle-bin verbs carries what it is about in `options.recycleBin` (`kind`, and for one entry its id, the record's id, the row count and the organization). Nothing to migrate.
+- ef08b1e: feat(plugin-audit): an OAuth assistant's change names the application on the record's activity row
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When a person's assistant, connected over OAuth, changes a record, the activity row now carries the application's name as `performed_by_client_name` in its `metadata`, beside `performed_by` (the client id) and `on_behalf_of` (the person). The name is read from `sys_oauth_application` by client id when the row is written, once per client id for a short window. `performed_by_name` keeps its meaning: the in-product AI employee's label only. The compliance ledger row keeps the client id and no name. When no application has that client id, the application table is not in the composition, or the read fails, the row is written as before, with the client id alone.
+- f578e5a: fix(audit): on MySQL the audit seal lock belongs to one database, not to every database on the server
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A sealer pass and an `os migrate audit-key-material`, `audit-mail-bodies`, `audit-metadata-bodies` or `audit-side-copies` run with `--apply` take one lock, so that no pass seals a row a run rewrites. On MySQL that lock was a `GET_LOCK` name with no database in it, and MySQL lock names are server-wide: while one application's run held it, the sealer of another application on the same MySQL server skipped every pass, and a run there waited ten minutes and refused.
+  
+  The MySQL lock name now carries a digest of the database's name (`objectstack:audit-seal:` and 32 hex digits). Two databases on one server seal and rewrite at the same time; a pass and a run on one database still exclude each other. The refusal prints the name of the lock it waited for. A MySQL datasource whose connection names no database can no longer take the lock, and the error says so. On Postgres nothing changes: an advisory lock belongs to one database already, and its key is the same.
+  
+  **Upgrading on MySQL, this once.** A version before this change takes the old lock name, so a process of the old version and one of the new version do not exclude each other. That matters only while an `os migrate audit-* --apply` run is going: do not start one unless the CLI and every server that runs against the database are on one version, and let a run that has started finish before you change the version of a server or of the CLI. The schema-migration lock changed its MySQL name in the same way: there, do not let an old process start or run `os migrate apply` while a new one does. Going back to the older version is the same case, for both locks. Once every process on the database runs one version, nothing more is needed. Postgres, SQLite and Turso need nothing.
+  
+  `tryDatabaseSessionLock` takes the option that does this, `perDatabase`, as `acquireDatabaseSessionLock` already did, and `databaseSessionLockMysqlName` is exported so an operator tool can compute a lock's name. A caller that passes nothing new sees no change. This is a widening of the published `DatabaseSessionLockRunOptions` type.
+- ee23720: fix(audit): emptying a recycle bin that spans organizations leaves an audit row in each of them
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Under the `group` tenancy posture, `DELETE /api/v1/data/OBJECT/recycle-bin` removes the entries of every organization the caller is a member of. It wrote one `sys_audit_log` row, under the caller's active organization, with the total, so the other organizations' ledgers never said that their entries were gone. It now writes one row per organization whose entries went, under that organization and with its own count. Where one organization's entries go, there is one row as before. An empty that fails part way now records what it had removed by then; before, it recorded nothing.
+  
+  The action `purge` is labelled "Delete from Recycle Bin" in 11 languages. The label "Permanent Delete" named in the #42681 note of this same release never shipped: a permanent delete that skips the bin is a `delete` row, so a filter by that label would have missed it.
+  
+  For a middleware author: `options.recycleBin` of an empty carries `removals`, a list of `{ organizationId?, removed }` filled as the removals land; read it after `next()`, also when `next()` threw. `@objectstack/objectql` exports the types `RecycleBinRemovalAct` and `RecycleBinOrganizationRemoval`. Nothing to migrate.
+- eab5d15: fix(driver-sql,plugin-audit,service-storage): MySQL and MariaDB build every index the platform's tables declare
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Two plain indexes could not be built, so each start logged `cannot create index` and a migration plan never read "in sync". Neither is UNIQUE: lookups were slower, and no constraint was missing.
+  
+  - **`sys_audit_amendment`** (MySQL and MariaDB): the key `(sealed_object, chain_key, kind)` was 3,076 bytes of utf8mb4, and the limit is 3,072. It is `(sealed_object, chain_key)` now.
+  - **`sys_file.owner_id`** (MySQL): the field declared no length, so the column was `TEXT`, which MySQL cannot key. It declares `maxLength: 255` now, the width of the user id it holds.
+  
+  **A database that exists already:**
+  
+  - The start after the upgrade builds the `sys_audit_amendment` index. Where the three-column index exists (PostgreSQL, SQLite), `os migrate plan` lists its drop as safe, and `os migrate apply` drops it.
+  - On MySQL and MariaDB, `sys_file.owner_id` stays `TEXT` until you run `os migrate apply`, which converts it to `varchar(255)`. No value is cut: if one is longer than 255 characters, the conversion is refused and names the row.
+  
+  **On MariaDB, `os migrate apply` no longer gives a converted column the default text `'NULL'`.** When it converted a `TEXT` column with no default to `varchar`, a row written later without that field stored the word `NULL` in place of nothing. This affects any text field that was given a `maxLength` after its column was created and is part of an index. If you ran such a conversion on MariaDB before, look for that text in the column.
+- 97702d7: perf(boot): a boot no longer asks the database about 17 system tables a second time
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `AuditPlugin` (7 tables) and `MessagingServicePlugin` (10 tables) create their system tables when the kernel is ready. The engine's own schema sync has by then covered the same tables in the same boot, so on a database that already has them each plugin repeated the check one table at a time. On a remote libSQL or Turso database that was three sequential round trips per table, 51 per boot, and a hosted environment that had gone idle paid for them before it answered its first visitor.
+  
+  The engine plugin now records which objects its sync covered, and both plugins skip those. They still provision an object that was registered or extended after the sync, one that a later datasource took over, and one whose DDL the driver refused, which is tried again and reported at `error` as before. The placement report and `skipSchemaSync` / `OS_SKIP_SCHEMA_SYNC` behave as they did. Nothing to change in an app.
+- fa62b8f: fix(audit)!: an activity query answers as if a referenced record's title were absent wherever the reader is not served that title
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value, stored row or metadata shape changes; what narrows is which queries a reader may run, and a refused query has no rewritten form -->
+  
+  **BREAKING** (a query now answers less than the last release did for some readers):
+  
+  - FROM: a query over the activity stream's text that named its parent object was judged only by the fields of that parent the reader is served.
+  - TO: it is also judged by the titles that text can name. A non-system reader is refused a filter, count, sort, grouping or named search over `summary`, `record_label` or `metadata` (`403 PERMISSION_DENIED`) unless they are served the title of every record the parent's reference fields can name, and admitted to that record's object, by the answer that already decides which of those titles an activity row serves them; a query naming no parent asks it of every registered object. A server-chosen search leaves those columns out of its set for such a reader instead of refusing.
+  
+  A reference into an object the deployment does not register serves no title to anyone, so a query that can reach such a reference is refused for every non-system reader, except a reference into an object only the cloud runtime provides (`CLOUD_PROVIDED_OBJECT_NAMES`), which names no title here: on a stock boot a reader served every field and title, such as the platform admin, still filters and sorts the activity text with no parent named. A system read, a reader served every title the text can name, a column that holds no title (`changed_fields`, `milestone_key`), the compliance ledger's snapshots, and a deployment with no field-visibility service are unchanged.
+- bb38bc6: fix(audit)!: the audit copies of a record are served only where the reader's field answer can be had
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value, stored row or metadata shape changes; what narrows is what a read serves a reader, and a value withheld from a reader has no rewritten form -->
+  
+  The values the activity stream and the compliance ledger hold of a record follow the record's own door. Where a field-visibility service is installed but cannot say which fields of the record a reader may see, that non-system reader is served none of the value columns below: an activity row about the record (`GET /api/v1/data/sys_activity`) is served without its `summary`, `record_label`, `metadata`, `changed_fields` and `milestone_key`; an update row, a fired-milestone row and an unstamped row about the record are withheld as rows (their count and grouped totals agree); a reference title naming a record of such an object is not served on an activity row; a ledger row (`GET /api/v1/data/sys_audit_log`) is served without its `old_value` and `new_value`; a filter, sort or grouping by any of those columns by that reader is refused (`403 PERMISSION_DENIED`); and a search the server chooses the columns of leaves them out of its set. No sign is served on these rows.
+  
+  **BREAKING**: FROM: the activity stream and the compliance ledger served a record's values whole to a reader no field answer could be had for. TO: they are withheld from a non-system reader when a field-visibility service is installed but cannot answer for that reader about the record's object.
+  
+  Unchanged: a reader with a field answer is served the values narrowed to it, a system read is served them whole, and with no field-visibility service installed the values are served whole, as the record is, on every read the last release served them on.
+- b1c9ff5: fix(console): an audit or activity row served without its recorded details says "Details not shown for now"
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A record write's row that the server serves without its before/after values (an audit-log row with neither `old_value` nor `new_value`, an activity row with neither `summary` nor `metadata`) now says so instead of drawing an empty line, a guessed "updated", or nothing at all. The notice reads "Details not shown for now", in all eleven console languages, and is read from the served row alone: no API or protocol member changes.
+  
+  - Audit log (Setup): the table row carries the notice under its object, and the drawer reads "The values recorded on this row are not shown for now. They remain stored in the audit log." in place of the Change payload. The drawer used to say the row's object "is not available in this environment", and only when the console's object list lacked it; the sentence now names no cause, and shows for every such row.
+  - The audit log's entry page (`sys_audit_log` record page): the banner over such a row reads the same cause-neutral sentence.
+  - Record page: the activity stream keeps such an entry (an audit entry used to be dropped) and reads the notice on its line, or where the values sit on an activity row paired with it; such an entry is not folded into a run of edits. The history tab reads the notice in place of the entry's summary and changes.
+  - The organization's activity feed (the bell's Activity tab, Home's activity card, the activity panel) keeps such a row, which it used to drop for saying nothing, and reads the notice.
+  
+  `@object-ui/core` exports the two readings, `auditRowDetailsWithheld` and `activityRowDetailsWithheld`; `FeedItem` gains an optional `detailsWithheld`. A row whose columns are present (stored empty as `null`, or emptied for a reader served no field of the record) is served as before, with no notice.
+- 190a627: fix(plugin-audit): every audited write leaves its audit log row, whatever its size
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  GHSA-fqfr-h6qm-mj9r. An audit entry (`old_value`, `new_value` or `metadata` of `sys_audit_log`) wider than the store's text column is recorded in a bounded form. This applies on MySQL, whose `TEXT` column holds 65,535 bytes, and to every writer of the ledger.
+  
+  The entry stays a JSON object with its field names. Its largest values, only as many as needed to fit, are each replaced by a mark that says the value was cut and keeps its size and SHA-256 digest: `{ "title": "Q3 report", "body": { "$truncated": { "bytes": 90112, "sha256": "…" } } }`. The mark stands under the field's own name, so it is served to exactly the readers the field's value is served to. An entry with too many fields to fit even so keeps those that do and counts the rest under `$truncated`.
+  
+  Entries that fit, and every entry on PostgreSQL and SQLite, are stored as before. No column changes and there is nothing to migrate. `os audit verify` reads a bounded entry like any other.
+- 0bec31d: fix(audit)!: a ledger row naming a parent object has its before/after values judged by that object's field answer whatever its action
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value, stored row or metadata shape changes; what narrows is which before/after values a reader is served on a ledger read, and a narrowed read has no rewritten form -->
+  
+  **BREAKING** (a ledger read can serve less than the last release did, for rows no in-repo writer writes):
+  
+  - FROM: `sys_audit_log`'s `old_value` / `new_value` were judged by the parent object's field answer only on a `create`, `update` or `delete` row, or a `config_change` row about a settings store; a row of any other action was served as written.
+  - TO: every row that names a parent object (`object_name`) and carries a value is judged the same way, whatever its action: a field the reader is not served is dropped, a reader with no field answer for the parent is served neither column, and a value that is not a JSON object is dropped. Two rows are served as written, each matched by its action and the object its writer stamps: the platform-admin standing row (`platform_admin_standing_change` on `sys_user`) and the deployment notice's hide (`config_change` naming no object). A row of another action that names no object loses its values.
+  
+  Every in-repo writer of a value is the record-write mirror, the settings sink or one of those two rows, so no in-repo writer's served answer changes. What can narrow is a row another writer stored with another action (an app's own ledger write, or a row from an earlier release). A system read, a reader served every field of the parent, and a deployment with no field-visibility service are unchanged.
+- 22f3915: fix(plugin-audit): audit sealing goes on at any rate of writes, on every supported store
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  GHSA-2747-cqx6-pgxr. A checkpoint part now holds at most 10,000 rows and at most what a text column of the checkpoints' store holds. On MySQL, whose `TEXT` column holds 65,535 bytes, that is up to 978 rows a part, fewer where row ids are long. A busier hour is sealed as more consecutive parts of one unbroken chain. PostgreSQL and SQLite seal as before. No column and no checkpoint format changes, and there is nothing to migrate or to set.
+  
+  A chain that is behind catches up by itself on the next passes, and one info line names the chains and the hours that were sealed late. If the database still refuses a chain's checkpoint row, only that chain waits: an error line names the chain, the hour and what to do, and the other chains are sealed. When three chains in a row are refused, the fault is the store's: the pass stops there, an error line says so, and the next pass tries again.
+  
+  `os audit verify` now also counts the rows past their sealing time that no checkpoint covers yet, per chain and with their oldest hour: a warning in the text output, and the new `uncovered` field of the JSON report (`null` for `--bundle`). They do not change the verdict or the exit code. If the count cannot finish, the report says where it stopped and why (`uncovered_incomplete`), and the verdict on the sealed hours stands.
+  
+  The sealer and `os audit verify` step through a ledger's hours forward only and leave out no hour between two steps, whatever text form a stored `created_at` has. In that check a row is judged in the hour it is stored in, up to the last sealed one and from before the first one a checkpoint names: one that no trusted checkpoint lists reads `late` and unsealed, live and with `--bundle`. A checkpoint answers only for the row it is judged against.
+- 7ba9931: feat(plugin-sharing): a member who can read the record a task or a note points at reads that task or note
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A task (`sys_task`) and a note (`sys_note`) were read by their creator, by the task's assignee and through a share. A manager who opened an account did not see the follow-ups on it. Now a member who can read the record a task or note points at (`object_name` + `record_id`) reads the task or note too: by id, in lists, in counts and aggregates, through MCP, search and analytics, and in the comment thread on the task. Writing is unchanged: a member who reads a task or note only through its record writes nothing on it, the record it points at included. Who could edit or delete it before (its creator, the task's assignee, an edit share) still can, under the same rules.
+  
+  What an operator sees and can do:
+  
+  - A record that is deleted, or that the member cannot read, gives no read of its tasks and notes: they fall back to creator, assignee and share.
+  - An external (portal) principal reads no task or note this way.
+  - A task or note is never read through another task or note, through an object narrowed by an object-scoped read middleware, through an object on another datasource, through an object whose chain of `controlled_by_parent` masters is too deep to compose, or through an object in the legacy `namespace__name` form. Boot names those objects once at `info`; no read is refused for them.
+  - Where the driver that stores tasks and notes does not declare `supports.readableIdsLeaf` (MongoDB and OData today), they keep the old rule, and boot says so once at `warn`. The SQL drivers and the in-memory driver declare it. An engine implementation without `compilesReadableIdsLeafFor` gets the same old rule and the same line at boot.
+  - `security/explain` on a task or note names the record that admits the row, and answers what the read answers.
+  
+  For plugin authors, every addition is optional or new, and nothing is removed:
+  
+  - `IObjectQLEngine` (`@objectstack/spec/contracts`) gains one optional member, `compilesReadableIdsLeafFor(objectName)`: the engine's answer for whether the driver serving an object compiles a `ReadableIds` leaf. An implementation without it keeps satisfying the interface, and gets no arm.
+  - `@objectstack/core` gains eleven value exports. Moved from `@objectstack/plugin-audit`, which keeps its own exports with their signatures: `PARENT_OBJECT_NAME_RE`, `doorServedParentObjects`, `namedParentObjects`, `enumerateParentObjects`, `parentProbeClassOf`, `planParentReads`. New: `PRIMARY_RECORD_READ_OBJECTS`, `PRIMARY_RECORD_READ_MAX_CHAIN_DEPTH`, `derivesReadFromPrimaryRecord`, `judgePrimaryRecordParents`, `withheldPrimaryRecordParents`. Their types come with them.
+  - The exported `SharingEngine` of `@objectstack/plugin-sharing` gains six optional members, the ones the arm asks of the engine: `registry`, `hasObjectMiddleware`, `resolveEffectiveDatasource`, `compilesReadableIdsLeafFor`, `aggregate`, `getDriverForObject`. An engine double written before this change still satisfies it.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [f1b64bb]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [e0afdad]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [334088b]
+- Updated dependencies [c4da115]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [1bd5051]
+- Updated dependencies [083506e]
+- Updated dependencies [a937aa7]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [86b723c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [bee9299]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [cafae93]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [990ea57]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [ab638f6]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [4cd75c6]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [0edc6b8]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [7501e72]
+- Updated dependencies [d7b6513]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [833cac3]
+- Updated dependencies [60f8e95]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [506a279]
+- Updated dependencies [d343cb9]
+- Updated dependencies [3e8be7e]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [17500a7]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [2ee1d2a]
+- Updated dependencies [b535805]
+- Updated dependencies [f2eaa80]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [6d3fb10]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [d7e803b]
+- Updated dependencies [1e5f496]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e72f157]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [5e79c27]
+- Updated dependencies [3e5f0cd]
+- Updated dependencies [a783a25]
+- Updated dependencies [0d4831a]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [adbcc00]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [51f1c12]
+- Updated dependencies [e21af03]
+- Updated dependencies [180bb1f]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [f578e5a]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [ee23720]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [f1f1e20]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [acf5afc]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [dcf452f]
+- Updated dependencies [5113048]
+- Updated dependencies [97702d7]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [35f3285]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7514e6b]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [c868d22]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [b7a139a]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [b0396a2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/objectql@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/plugin-hono-server@19.1.0
+  - @objectstack/types@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

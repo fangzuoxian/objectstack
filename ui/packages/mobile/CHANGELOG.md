@@ -1,5 +1,58 @@
 # @object-ui/mobile
 
+## 19.1.0
+
+### Patch Changes
+
+- 3e77fec: fix(mobile): the app-shell service worker serves cached assets when the server answers `Vary: Origin`
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The `'app-shell'` worker from `getServiceWorkerSource()` answers hashed assets cache-first, and a page can post the files it loaded for the worker to cache. A page's module requests carry an `Origin` header. When the server answered `Vary: Origin` (vite preview does), the worker looked assets up by the page's request while the message handler stored and looked them up by bare URL, so the two never matched: in Chromium, which keeps one entry per URL, each writer replaced the other's entry, and every page load fetched about 300 assets from the network again while the cache never served one.
+  
+  The worker now keys every cache entry by its URL string and reads the cache with `ignoreVary`. A cached asset is served on the next load, and a reload fetches no asset the cache already holds. Regenerate the worker file to pick this up; its cache name is unchanged.
+- Updated dependencies [37ac366]
+- Updated dependencies [942e6de]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [4bdc4d4]
+- Updated dependencies [83b3d03]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [6cb499d]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [049557b]
+- Updated dependencies [038dc88]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [171530a]
+- Updated dependencies [7ad933a]
+- Updated dependencies [da5a795]
+- Updated dependencies [94650e7]
+- Updated dependencies [a9ed809]
+- Updated dependencies [84cf907]
+- Updated dependencies [74f3d3a]
+- Updated dependencies [0403382]
+- Updated dependencies [5092b5b]
+- Updated dependencies [6abe06b]
+- Updated dependencies [509c0a0]
+- Updated dependencies [048f5b5]
+- Updated dependencies [ed6e7b7]
+- Updated dependencies [7501e72]
+- Updated dependencies [014117c]
+- Updated dependencies [afd853c]
+- Updated dependencies [fb94413]
+- Updated dependencies [aef95d2]
+- Updated dependencies [87a283c]
+- Updated dependencies [4bf052c]
+- Updated dependencies [758efbb]
+- Updated dependencies [04a9123]
+- Updated dependencies [b1c9ff5]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [f50bca4]
+  - @object-ui/types@19.1.0
+
 ## 19.0.0
 
 ### Patch Changes
