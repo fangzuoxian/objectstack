@@ -1,5 +1,674 @@
 # @objectstack/plugin-sharing
 
+## 19.1.0
+
+### Minor Changes
+
+- 37a76a9: feat(sharing): Setup's record shares name the sharing rule behind a rule grant (`widget: 'sharing-rule-ref'`)
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  
+  A rule grant in Setup → Record Shares now shows the rule that made it, by its label: "Open deals to sales" instead of a rule's row id or machine name. Since each rule writes its own grant rows, an admin asking "why can this person see this record?" can now tell two rules apart and knows which one to edit. The All list now has the rule column next to Source, Rule Grants already had one, and on a phone each share's card names its rule too.
+  
+  A text field opts in with `widget: 'sharing-rule-ref'`. Its stored value can be a declared rule's name or an organization rule's `sys_sharing_rule` row id, and the console looks for both. A value that neither list holds is drawn as "Deleted rule", with the stored value in the tooltip. A row whose `source` is not `rule`, or a list that cannot be read, shows the stored text as before. `sys_record_share.source_id` declares the key, with `dependsOn: ['source']` so every list fetches the row's source. The column stays a text column, so nothing is stored or migrated.
+- 8ad74a9: Clause-②: yes — widens the published `ObjectExtensionSchema` accept set with `sharingModel`; contract L2 at CONTRACT_REVIEW_TIER via the seat
+  Metadata-protocol: added
+  
+  An administrator now sets the default record visibility of an installed app's object, tighter or wider than the app's, and record access follows at once (ADR-0168 D3.1).
+  
+  - `ObjectExtensionSchema` gains `sharingModel`: `private`, `public_read` or `public_read_write` (`controlled_by_parent` is refused). Only the object's paired `.custom` package writes it: any other package is refused at save, restore and draft promotion, by `os validate` / `os build` and at the marketplace install, through the arrangement judge (`judgeExtensionArrangement`), and what reaches the registry past those doors is skipped and named in the boot log. New exports beside it: `CUSTOM_ACCESS_KEYS`, `CUSTOM_SHARING_MODELS`, `extensionAccessKeys`, `isCustomSharingModel`, `objectDefaultVisibilityUnavailability`, `objectDefaultVisibilityUnavailableMessage`, `detailMasterOf`, and `isPlatformObjectSchema` (an `isSystem` object or a `sys_` name), moved here from `@objectstack/plugin-sharing` as the one spelling of that test; `sharing-service.ts` imports and re-exports it unchanged.
+  - The registry fold applies the pair's value by role (`applyCustomSharingModel`), never as a scalar of the priority merge. A disabled pair serves the app's value. A stored value that is none of the three serves the object `private` until the row is repaired or deleted, never the app's value (ADR-0168 D4.7). On a platform object, an object the app declares `controlled_by_parent` and an object with no owner field the key is refused at save and never applied.
+  - New door: `GET /api/v1/security/object-default-visibility[/:object]` lists `{ effective, appDefault, adjusted, adjustable, reason }` per installed app object; `PUT /api/v1/security/object-default-visibility/:object` with `{ sharingModel, confirmWidening? }` writes that one key into the pair's published row and into a pending draft of it, never publishing the draft. A value equal to the app's is not stored and an emptied row is deleted; `null` restores the app's value; a widening needs `confirmWidening: true`. A deployment whose metadata protocol cannot ensure the customization package answers `501 NOT_IMPLEMENTED` in the request's language (`object_default_visibility_pair_unsupported`). The caller holds `manage_metadata`. After the save the object's sharing rules are reconciled, and at boot every object served narrower than its app declares it is reconciled too, so a rule shares what it says on existing records.
+  - The whole-object save that widens a packaged object's default visibility keeps refusing (`owd_widening_forbidden`); its sentence now sends the administrator to Setup → Access overview.
+
+### Patch Changes
+
+- 4907260: feat: record create forms suggest an API name from the display name — `suggestFrom` is honoured by the form renderer, and Setup's queues, assignment rules, sharing rules and webhooks declare it
+  
+  Clause-②: yes (ruling 7865388791: new public exports of `@object-ui/react`; the `suggestFrom` describe changes) — contract L2 owed via the seat at the final green head
+  Metadata-protocol: none
+  
+  - **The form renderer honours `suggestFrom` (`@object-ui/components`).** On a record create form, a field that declares `suggestFrom: { field: 'label', transform: 'slugify' }` takes the slug of its source field as the person types it (`After Sales` → `after_sales`; a Chinese source through its pinyin, `维修中心` → `weixiu_zhongxin`), written as an ordinary edit of the record. It stops at the person's first edit of that field, clearing it included; a value the form opened with is kept; an edit form never suggests. It works in every placement and layout the renderer draws: a page, a dialog or a drawer; a simple, tabbed or wizard layout, where the source may be answered on an earlier step. A board (kanban) quick-add, a calendar quick create and a line-item row create a record without that form and suggest nothing.
+  - **Setup adopts it (`@objectstack/plugin-sharing`, `@objectstack/plugin-webhooks`).** The `name` of `sys_queue`, `sys_assignment_rule`, `sys_sharing_rule` and `sys_webhook` declares `suggestFrom` from its `label`, so an administrator creating one no longer types the machine name by hand.
+  - **`@objectstack/spec`:** the `suggestFrom` description now names the create surfaces that honour it and the three that do not; nothing an author writes changes. Its liveness verdict is `live`.
+  - **New on `@object-ui/react`:** `slugify` (a label as a snake_case identifier), `romanizeHan` (each Chinese word of a text as its toneless pinyin, once the dictionary has loaded), `romanizerPending`, `loadHanRomanizer`, `useHanRomanizer` and `useWhenRomanizerLands`. `pinyin-pro` is now a dependency of `@object-ui/react`; its dictionary still loads as its own lazy chunk on the first Chinese name, never on the first page load.
+  - **`@object-ui/app-shell`:** `views/metadata-admin/romanizeHan.ts` and `createDerive.ts`'s `slugify` re-export the `@object-ui/react` functions, so Studio's create doors derive exactly as before. `pinyin-pro` moves to app-shell's dev dependencies (one test mocks it).
+- 312b9ef: fix(setup): first-run Setup wording — purpose empty states, the regrouped menu names, one page title
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Setup reads more plainly to a first-time administrator:
+  
+  - Business Units, Work Queues, Queue Members and Assignment Rules say what they are for when they are empty, in all 11 locales, instead of the generic "no data yet".
+  - Teams opens on the All view, not on a view sorted by the organization id.
+  - The API key's organization column reads Organization (所属组织) instead of Active Organization (当前组织): the organization is fixed when the key is created.
+  - In Chinese the unit field 量纲 reads 计量类别.
+  - Cloud Connection and Connect an AI Assistant no longer show their name twice. The pages carry a `description` instead of a `page:header` that repeated the page label; the console's page header draws the label and the description. The translation key for that line is now `pages.<page>.description` (it was `pages.<page>.subtitle`).
+  - The settings hub's Branding card reads 品牌外观 in Chinese, as its menu entry does.
+  - The Setup menu takes the names from the navigation regrouping. English: Position Members, Permission Set Grants, Sharing Details and Work Queues, with the former names kept as search words. The Work Queues and Sharing Details pages are headed by the same names. Chinese: 应用市场, 品牌外观 and 审批委派.
+  - The retired Approvals Inbox entry's translation keys are removed from every locale, and the id is recorded among the removed Setup entries.
+  
+  The Setup manual pages name the menu by the new labels.
+  
+  Nothing to migrate. An app that searched the menu for a former name still finds the entry.
+- 0491682: fix(plugin-sharing): a sharing rule moved to another organization through the `/data` door is refused when its `user` recipient is not a member there
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) a rule moved to an organization its user is not a member of grants that user nothing there; stored rows are untouched and stay editable, so there is nothing for an upgrader to migrate -->
+  
+  Who sees it: a non-system write of `sys_sharing_rule` that changes the rule's `organization_id`, possible on a deployment whose organizations form a group, or on one with no organization wall: `PATCH /api/v1/data/sys_sharing_rule`, an import, a batch or predicate update, or a user-context automation.
+  
+  - **Before:** the recipient guard judged an update only when it changed the `user` recipient. An update that changed only `organization_id`, or a full-form save that moved the rule and sent the same user again, was stored without asking whether that user is a member of the organization the rule moves to. The moved rule granted that user nothing.
+  - **Now:** such an update is judged in the organization it moves the rule to, and a user who is not a member there is refused with `400 VALIDATION_FAILED` under `recipient_id`, the sentence an update onto that user already got. Nothing is stored. An update that keeps both the stored recipient and the stored organization is still not judged, so a rule whose user has since left can still be switched off or edited otherwise. An `organization_id` that is null or empty is not a move.
+  
+  **BREAKING** for a caller that moves a `sys_sharing_rule` row to another organization outside the system context while its `user` recipient is not a member of that organization: it answered 2xx and stored a rule that granted nothing; it answers 400 `VALIDATION_FAILED` and stores nothing. With no organization wall, moving a rule whose user no longer exists is refused the same way.
+  The fix for a caller: point the rule at a member of the organization it moves to in the same write, or move it with a recipient that resolves there.
+- a694652: fix(sharing): a sharing-rule read keeps paging past a page an `afterFind` hook emptied
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The sharing-rule keyset reads (a rule's criteria read, the declared-rule pass across organizations, and the reads of `sys_record_share`) used to stop at the first empty page. `ObjectQL.find` runs `afterFind` hooks on system reads too, so an app hook that dropped every row of one page (a run of 1,000 consecutive matches) ended the read there, and the rows after it were not considered on that pass.
+  
+  An empty page is now checked against the engine's `count` of the rows past the cursor, which runs no `afterFind` hook. When the count is zero the read is over. When it is not, the same cursor is read again at twice the limit, capped at that count, until rows come back, or until a read covering every counted row is still empty (every remaining row is one the hook drops). The re-read never grows past 16 pages (`KEYSET_HIDDEN_RUN_MAX_PAGES`): a read at that width that is still empty while more rows are counted past the cursor is refused, naming the object and the cursor, so no single read materialises a long hidden run. A count that fails, or that refusal, rejects the read, so the pass revokes nothing. This costs one count at the closing read of every pass, and one more at each cursor a hook emptied.
+  
+  `SharingEngine` gains an optional `count?(object, options)` member. ObjectQL already has it. An engine without it keeps the previous behaviour and ends on the first empty page.
+- 465d011: fix(plugin-sharing): the "In a queue" filter list is worked out from assignment rules only, so `/auth/me/permissions` no longer reads every object that can hold queued records
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `GET /api/v1/auth/me/permissions` carries `objectsUsingQueues`: the objects on which the Console's list toolbar offers the **In a queue** toggle. The Console's first screen waits on this response. It used to name an object when an active assignment rule routes its new records into a queue, or when a record of the object sits in a queue now. The second half cost one query per object that has the platform `queue` column, eight at a time. An organization with queues and 80 such objects paid about 80 extra queries and 10 extra store rounds on every Console load.
+  
+  The answer now comes from assignment rules only: the organization's own `sys_assignment_rule` rows, and the declared rules the activation ledger leaves on. The two reads it makes run side by side, in one store round, however many objects the stack has.
+  
+  What changes for users: an object that no assignment rule routes into a queue, and whose records are only moved into a queue by hand, no longer shows the **In a queue** toggle. To get it back, add an active assignment rule that routes the object's records into a queue. The response keeps the same keys and types. `hasAnyQueue` is unchanged.
+  
+  `@objectstack/spec`: the description of `MePermissionsAuthenticatedResponseSchema.objectsUsingQueues` and the `IOwnershipQueueService.objectsUsingQueues` contract text now state the rules-only answer. No schema shape changes.
+  
+  `@object-ui/permissions` and `@object-ui/plugin-list`: the doc comments on `PermissionContextValue.objectsUsingQueues` and on the exported `objectUsesQueues` now state the rules-only answer. `@objectstack/plugin-hono-server`: the comment on the `/auth/me/permissions` route states it too. `@objectstack/verify`: its end-to-end test pins that an object whose records are only moved into a queue by hand is not named. No code path changes in these four packages.
+- 9510b47: fix(plugin-sharing): the record-share column that names the sharing rule reads "Granted Via", not "Source ID"
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Since #39706 the `source_id` cell on `sys_record_share` draws the sharing rule behind a rule grant by its name, but the column header still said "Source ID" (「来源 ID」). The field label now reads "Granted Via" (「授予来源」) in every shipped locale. "Granted By" stays the label of `granted_by`, the user behind a manual grant. Label only: the stored values and the column do not change.
+- c868d22: fix(plugin-sharing): one share grant is one `sys_record_share` row, and revoking it ends the access it gave
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A grant is identified by its object, record, recipient and source, and for a grant a sharing rule made, by the rule. A grant a person made and the grants rules made to the same recipient stay separate rows.
+  
+  - **Granting** the same access again, also at the same moment from two requests, leaves one row at the level asked for last.
+  - **Revoking** a grant a person made ends the access it gave.
+  - **A sharing rule's passes** keep one row per grant, and withdraw every row of a grant the rule no longer owes.
+  - **Every boot** reduces a person's grant stored as more than one row to one, at the widest level stored, and writes one log line naming the records. It is one grouped read when there is nothing to reduce.
+  
+  `sys_record_share` gains `grant_key`, a server-only column with a unique index. The sharing service writes it, no caller can, and no read answers it. The schema sync adds both at the next boot. A row stored before the upgrade has no key, and none is needed: nothing has to be migrated.
+  
+  `@objectstack/objectql` exports `runInSavepoint(engine, write)`: it runs a write in a savepoint of the transaction that is open, so that a statement the database refuses there leaves the transaction usable. What the write sets off and waits for, its blocking hooks included, runs in the savepoint; an `async` after-hook runs after the commit, and a write routed to another datasource stays on that datasource. A rollback to the savepoint undoes every statement the transaction ran since it opened, also one that ran beside the write, so a caller awaits this one write and starts nothing else in the transaction meanwhile. Work queued for the commit is kept, and runs when the outer transaction commits. With no transaction open the write runs as it is. A grant is inserted this way.
+  
+  Two additions to this release's note on when a sharing rule's grants are re-evaluated:
+  
+  - `sys_member.role` read as a comma-separated list also applies to the exported `TeamGraphService.expandRoleUsers` and `expandPrincipal('role', …)`, and to whether a user is a member of a queue that lists the position.
+  - The exported `BuTreeRecomputeRuleService` type, and the rule service that `bindQueueRecipientRecompute` and `recomputeQueueRecipientRules` take, ask for `listEveryRule` in place of `listRules`. `SharingRuleService` has it; your own implementation has to add it.
+- 6f97086: fix(share-links): a public share link serves no more than its owner may read, shaped for an anonymous reader
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  The record a public share link serves (`GET /share-links/TOKEN/resolve`), and the conversation messages a conversation link exposes (`GET /share-links/TOKEN/messages`), are served in one field shape on both mounts of those routes:
+  
+  - no field the link's owner may not read, judged when the link is redeemed;
+  - shaped as for a reader who holds no permission set and no capability: a field with a `maskingRule` is served masked, and a field gated by `requiredPermissions` is not served, whatever the owner holds;
+  - the link's `redactFields` still narrow it further.
+  
+  Which links serve does not change. The owner cap holds for every owner the server finds: an owner who may no longer read the object may read none of its fields, so the link still answers but serves no field of the record. The owner is judged in the organization the link belongs to, which is the shared record's, under the membership rule a session's organization is held to: the owner is judged in that organization only while a current membership there backs them, so a link whose owner is not, or is no longer, a member of its organization serves no field, whatever the owner holds in another organization. A link that carries no organization judges its owner with no organization: the membership rule is not asked there, and only the owner's sets that hold outside any organization (baseline and default sets) count. A link whose owner cannot be found (it names none, or the user no longer exists) keeps serving, in the anonymous-reader shape alone. Where the verdicts the answer is shaped by cannot be read, the answer serves no field. To show a field in full on a shared page, remove its masking rule or capability gate.
+  
+  **Upgrade:** a link minted on a record of an organization in which its owner holds no grant (for example under the `group` posture, by a member whose grants are held in another organization) now answers with no field of the record. A link whose owner is no longer a member of the record's organization answers with no field of the record as well. To have such a link serve the record's fields, its owner must be a member of the record's organization holding read on the object there.
+  
+  `@objectstack/types` adds `readShareLinkFieldShape`, `shapeSharedRecord`, `declaredShareLinkFieldShape`, `shareLinkNoFieldShape` and `shareLinkOwnerOf`, and `buildShareLinkResolveAnswer` takes the shape as an optional fifth argument (omitted, the object's declarations alone shape the record). The masking rule's value transform (`maskFieldValue`, `MASK_CHAR`) now lives in `@objectstack/types`; `@objectstack/plugin-security` re-exports both. `@objectstack/core` adds `resolveUserSecurityContext`, `resolveFoundUserSecurityContext` (`null` for a user id no `sys_user` row carries) and `contextOfUserGrants` (moved from the security plugin's explainer, which re-exports it). `registerShareLinkRoutes` takes a `security` option, which `SharingServicePlugin` wires to the `security` service.
+- f5917e5: fix(plugin-security)!: the security plugin boots only on a kernel that dispatches its boot-phase hooks; an author bypassObjects entry keeps an owned object row-scoped
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  Skills-docs: none — no skill under `skills/` teaches `bootPhaseHooks` or `bypassObjects`; the two option docblocks and the floor module header state the rules in this change
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable metadata key, accepted value or stored row changes; what narrows is which host compositions boot (an ObjectKernel option and a SharingServicePlugin option, both host code) and which objects an author bypass entry reaches -->
+  
+  **BREAKING** for a host that composes `SecurityPlugin` on a kernel built with `bootPhaseHooks: false`, or that passes `SharingServicePlugin` a `bypassObjects` entry naming an object that has an owner. No switch restores the old behaviour.
+  
+  - **A kernel that composes SecurityPlugin boots only if it dispatches its boot-phase hooks.** `SecurityPlugin.init()` refuses with `SecurityWithoutBootPhaseHooksError` (exported) on a kernel whose `dispatchesBootPhaseHooks()` does not answer `true`, so that boot fails whatever the kernel's other options are (`rollbackOnFailure: false` included). The record-sharing service installs in those hooks and the sharing floor is judged there. Every kernel the platform ships answers from its own configuration; `ObjectKernel` answers `false` only for `bootPhaseHooks: false`.
+  - **An author `bypassObjects` entry bypasses record sharing only for an object with no owner.** An entry passed to `SharingServicePlugin` (or `SharingService`) bypasses an object whose registered schema resolves and has no `owner_id` field. On an object that has one, whatever its sharing model (private or not), the entry removes no row scoping: the read filter, the external and guest floors and the by-id write gate answer as if it were absent. This is judged on every call against the schema registered at that moment, so an object registered after the boot is judged like one registered before it; a disregarded entry is said once per object at `warn`. An entry naming an object whose schema does not resolve bypasses nothing.
+  - **Refused at boot.** A kernel whose author entries name an owned object registered by `kernel:bootstrapped` is refused with `OwnedObjectBypassError` (exported), naming the objects.
+  - **Unchanged.** The platform's own bypass entries (`DEFAULT_BYPASS_OBJECTS`, now exported) bypass as before, also when an author entry repeats one. An author entry naming an object with no owner bypasses as before.
+  
+  Migration — FROM: `new ObjectKernel({ bootPhaseHooks: false })` composing `SecurityPlugin`. TO: the same kernel without `bootPhaseHooks: false`. Fix: remove that option, or do not compose `SecurityPlugin` on that kernel.
+  
+  Migration — FROM: `new SharingServicePlugin({ bypassObjects: ['an_owned_object'] })`. TO: `new SharingServicePlugin()` (or the list without that entry). Fix: remove the entry; to change who reads that object's rows, use its sharing model, sharing rules or record shares.
+- c2eaa7f: fix(plugin-sharing)!: a password sent when a share link is created is a non-empty string, or no link is created
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or public export changes, and no stored row is rewritten; what narrows is the request body of the share-link create door -->
+  
+  **BREAKING** accept-set narrowing of `POST /api/v1/share-links` and of `ShareLinkService.createLink`. A `password` that is present must be a non-empty string. Any other value, an empty string included, is refused with `400 VALIDATION_FAILED` and no link is created. Leave `password` out, or send `null`, for a link without one. The share dialog in the Console already sends it that way.
+- 23207d2: fix(plugin-sharing)!: a sharing rule's grants are re-evaluated when a membership role, a position switch or a business-unit member's organization changes, and each boot checks a declared rule's recipients
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or public export is removed and no stored row changes shape; what narrows is the answer to one write, a position's switch in the activation ledger, whose refused request has no rewritten form: the same request is repeated -->
+  
+  **BREAKING** accept-set narrowing of the position switch. Switching a position off or on in the activation ledger is now refused when a withdrawal it owes fails, or when a read that withdrawal rests on (the rules, the queues or the ledger) fails. An administrator sees the switch answer an error naming what failed. Outside a transaction the switch itself stays recorded; repeat it once the cause is gone, and it withdraws what is left. No other write is refused by this change.
+  
+  A sharing rule's grants follow who the rule reaches at these moments:
+  
+  - **A `sys_member` write** re-evaluates, for the user it names, the rules whose recipient is a position its `role` names, before the write returns. `role` is read as the comma-separated list it is, here and wherever a rule expands a position: a member stored as `admin,member` holds `admin` and `member`. A tier matches as it is stored, so a rule naming `admin` reaches it and one naming `org_admin` does not. A user who still holds the position through another tier or an assignment keeps the grants.
+  - **A position switched off** in the activation ledger withdraws the grants of the rules naming it, and of the rules naming a queue with that position among its members, before the switch returns. Switching it on again queues the re-grant. The queued pass grants nothing when it cannot read the ledger.
+  - **A `sys_business_unit_member` update** that carries only `organization_id` re-evaluates the rules that read the business-unit graph, as an update to its unit or its user does.
+  - **Every boot** checks the recipients of the rules a package declares, before the server listens, and withdraws the grants of recipients a rule does not reach. It reads no record the rules match.
+  
+  A share a person gave by hand is never withdrawn by any of these.
+  
+  The passes that re-evaluate rules read every rule, and every grant of a record, whatever their number. `listRules`, an administrator's list, keeps its bound of 1,000.
+  
+  **Cost of the boot check.** One grouped read of a rule's grants, then reads that grow with the holders, 500 at a time, and not with organizations: on SQLite, with 10,000 organizations and 20,000 holders, 122 reads and about 1.3 s, and about 18 s for a boot that has grants to withdraw in every one of them. A rule naming a queue is expanded once per organization that has holders, because each organization may author its own queue under the name: about 10 s in the same 10,000 organizations. A `field` or `user` rule costs the two reads that resolve its declaration.
+  
+  `SharingRuleService` gains `withdrawDeclaredRuleGrantsFromRetiredRecipients(name, { shouldStop })`, the boot check for one declared rule, and `listEveryRule({ object, activeOnly, recipientType, recipientIds }, context)`, `listRules` without its bound. `evaluateRule`, `revokeRuleGrantsForRetiredRecipients` and `OwnershipQueueService.expandMembers` take an optional `onFailedLedgerRead: 'refuse'`, and `OwnershipQueueService.queuesNaming` an optional `onFailedRead: 'refuse'`: the call then rejects when that read fails. Omitted, each answers as it does without the option.
+- 7ba9931: feat(plugin-sharing): a member who can read the record a task or a note points at reads that task or note
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A task (`sys_task`) and a note (`sys_note`) were read by their creator, by the task's assignee and through a share. A manager who opened an account did not see the follow-ups on it. Now a member who can read the record a task or note points at (`object_name` + `record_id`) reads the task or note too: by id, in lists, in counts and aggregates, through MCP, search and analytics, and in the comment thread on the task. Writing is unchanged: a member who reads a task or note only through its record writes nothing on it, the record it points at included. Who could edit or delete it before (its creator, the task's assignee, an edit share) still can, under the same rules.
+  
+  What an operator sees and can do:
+  
+  - A record that is deleted, or that the member cannot read, gives no read of its tasks and notes: they fall back to creator, assignee and share.
+  - An external (portal) principal reads no task or note this way.
+  - A task or note is never read through another task or note, through an object narrowed by an object-scoped read middleware, through an object on another datasource, through an object whose chain of `controlled_by_parent` masters is too deep to compose, or through an object in the legacy `namespace__name` form. Boot names those objects once at `info`; no read is refused for them.
+  - Where the driver that stores tasks and notes does not declare `supports.readableIdsLeaf` (MongoDB and OData today), they keep the old rule, and boot says so once at `warn`. The SQL drivers and the in-memory driver declare it. An engine implementation without `compilesReadableIdsLeafFor` gets the same old rule and the same line at boot.
+  - `security/explain` on a task or note names the record that admits the row, and answers what the read answers.
+  
+  For plugin authors, every addition is optional or new, and nothing is removed:
+  
+  - `IObjectQLEngine` (`@objectstack/spec/contracts`) gains one optional member, `compilesReadableIdsLeafFor(objectName)`: the engine's answer for whether the driver serving an object compiles a `ReadableIds` leaf. An implementation without it keeps satisfying the interface, and gets no arm.
+  - `@objectstack/core` gains eleven value exports. Moved from `@objectstack/plugin-audit`, which keeps its own exports with their signatures: `PARENT_OBJECT_NAME_RE`, `doorServedParentObjects`, `namedParentObjects`, `enumerateParentObjects`, `parentProbeClassOf`, `planParentReads`. New: `PRIMARY_RECORD_READ_OBJECTS`, `PRIMARY_RECORD_READ_MAX_CHAIN_DEPTH`, `derivesReadFromPrimaryRecord`, `judgePrimaryRecordParents`, `withheldPrimaryRecordParents`. Their types come with them.
+  - The exported `SharingEngine` of `@objectstack/plugin-sharing` gains six optional members, the ones the arm asks of the engine: `registry`, `hasObjectMiddleware`, `resolveEffectiveDatasource`, `compilesReadableIdsLeafFor`, `aggregate`, `getDriverForObject`. An engine double written before this change still satisfies it.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [f1b64bb]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [e0afdad]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [334088b]
+- Updated dependencies [c4da115]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [1bd5051]
+- Updated dependencies [083506e]
+- Updated dependencies [a937aa7]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [86b723c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [bee9299]
+- Updated dependencies [95b6441]
+- Updated dependencies [e6cb116]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [1645420]
+- Updated dependencies [896a77f]
+- Updated dependencies [cafae93]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [e616fe4]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [990ea57]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [ab638f6]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [4cd75c6]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [0edc6b8]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [7501e72]
+- Updated dependencies [d7b6513]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [833cac3]
+- Updated dependencies [60f8e95]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [506a279]
+- Updated dependencies [d343cb9]
+- Updated dependencies [3e8be7e]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [2ee1d2a]
+- Updated dependencies [b535805]
+- Updated dependencies [f2eaa80]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [6d3fb10]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [d7e803b]
+- Updated dependencies [1e5f496]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e72f157]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [5e79c27]
+- Updated dependencies [3e5f0cd]
+- Updated dependencies [a783a25]
+- Updated dependencies [0d4831a]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [adbcc00]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [51f1c12]
+- Updated dependencies [e21af03]
+- Updated dependencies [180bb1f]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [f578e5a]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [ee23720]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [f1f1e20]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [dcf452f]
+- Updated dependencies [5113048]
+- Updated dependencies [97702d7]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [35f3285]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7514e6b]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [c868d22]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [b7a139a]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [b0396a2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [e7c29eb]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/objectql@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/formula@19.1.0
+  - @objectstack/types@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

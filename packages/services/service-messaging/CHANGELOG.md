@@ -1,5 +1,606 @@
 # @objectstack/service-messaging
 
+## 19.1.0
+
+### Minor Changes
+
+- fee01fb: fix(service-messaging)!: a queued delivery keeps its place in a chain of record-change flows
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: semantic
+  Skills-docs: none — no skill teaches how many record-change runs may follow from one write; the flows docs page does, and it is updated here
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key is added, removed or re-shaped, every flow still parses and no stored row is converted; what moves is that a record-change run past the chain limit is refused at run time, and which start condition ends the chain is the author's choice, made by hand -->
+  
+  **BREAKING** a record-change run that follows from a queued notification or a durable `http` call now counts towards the limit on a chain of record-change flows.
+  
+  - **What counts now.** A run that sends a notification or a durable `http` call, and a flow that starts from that delivery (from the inbox message it creates, or from the delivery's own row), are two runs of one chain. The limit is unchanged: 16 runs, or the host's `maxRecordChangeChainDepth`.
+  - **What does not.** A delivery that no record-change run led to, a delivery sent an hour or more after the newest run in its chain started, and a delivery a person sends again.
+  - **Who moves, and the fix.** An app where more than 16 such runs follow one another within the hour: give one of the flows the error names a start condition that is false once its work is done, or raise the limit.
+  - **Stored data.** `sys_notification_delivery` and `sys_http_delivery` gain one nullable column, `record_change_chain`, hidden in the Console. Rows already queued have none and are delivered as before.
+  - **For a custom outbox.** `NotificationDeliveryRecord` and `HttpDelivery` gain an optional `recordChangeChain`. An `INotificationOutbox` or `IHttpOutbox` of your own should save `currentRecordChangeChain()` at enqueue and return it from `claim()`. One that does not keeps working, but the limit does not count through it.
+  - **New exports** of `@objectstack/core`: `currentRecordChangeChain`, `runInRecordChangeChain`, `deepestRecordChangeChain`, `adoptRecordChangeChain`, `readRecordChangeChain`, `RECORD_CHANGE_CHAIN_WINDOW_MS` and the type `RecordChangeChain`.
+
+### Patch Changes
+
+- a6e397f: fix: the approval Slack DM and the approval e-mail link the request under one deployment-level public origin
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A host that set only plugin-approvals' `publicBaseUrl` option got an absolute link in the approval e-mail and a Slack DM with no link at all: the e-mail read the option, the DM read only `OS_AUTH_URL` / `BETTER_AUTH_URL` / `OS_BASE_URL`. With both set to different addresses the two messages pointed at different hosts. And where both read the same environment variable they wrote that address differently: the e-mail kept the value as typed (host case, a default port), the DM normalised it. Both now read one origin, normalised once.
+  
+  - `@objectstack/core`: new public exports for the deployment's public origin (`packages/core/src/public-origin.ts`). `publicOriginService(ctx)` answers the kernel's resolver on the `public-origin` service slot, creating it on first ask. A plugin that owns a setting naming the deployment's address calls `register(registrant, origin)` in its `init()`; whoever builds a link that leaves the Console calls `resolve()` when it builds it. The answer is the registered origin, else `OS_AUTH_URL`, legacy `BETTER_AUTH_URL`, then `OS_BASE_URL`, normalised once (`normalizePublicOrigin`: scheme and host lower-cased; default port, credentials, query and fragment dropped; sub-path kept; no trailing slash), and never a guessed `localhost`. Also exported: `createPublicOriginService`, `resolveEnvPublicOrigin`, `PublicOriginRegistrationError`, `PUBLIC_ORIGIN_SERVICE`, `PUBLIC_ORIGIN_ENV_NAMES` and the types.
+  - A deployment has one public origin. `register` throws `PublicOriginRegistrationError` when a second registrant names a different origin (`reason: 'conflict'`, naming both), when the value is not an absolute `http(s)` URL (`'invalid'`), or when it arrives after the origin was already read and would change that answer (`'late'`). Thrown from a plugin's `init()` it fails the boot. Registering the same origin again, in any spelling, is accepted.
+  - `@objectstack/service-messaging`: `MessagingServicePlugin` mounts the Slack channel with the resolver as its origin, asked on every delivery. A DM's link therefore follows a registered origin, and is absolute where only a registered origin exists. `deploymentOrigin` stays exported and answers what it answered before (the environment's address alone), now through core's chain; a host that mounts `mountSlackChannel` itself and passes no `getPublicOrigin` is unchanged.
+  - `@objectstack/plugin-approvals`: the `publicBaseUrl` option is registered as the deployment's public origin in `init()`, and the plugin builds its e-mail and action links under the resolver's answer from `start()` on.
+  
+  What an existing deployment can notice:
+  
+  - `publicBaseUrl` set, no address in the environment: the Slack DM now carries the link the e-mail carries. Before, it carried the title only.
+  - `publicBaseUrl` set beside a different `OS_AUTH_URL` / `OS_BASE_URL`: the DM link moves from the environment's address to the option's, the one the e-mail already used.
+  - The origin in approval e-mail links is now normalised: `https://App.Example.com:443/` is written `https://app.example.com`, and a query string or fragment on the configured value is dropped. A value already written as a plain origin, with or without a sub-path, is unchanged.
+  - A `publicBaseUrl` that is not an absolute `http(s)` URL used to force relative links even when the environment named an address. It now registers nothing, the plugin warns once at start, and the links fall back to the environment's address, or stay relative when there is none. The warning no longer repeats the rejected value.
+  
+  Nothing to migrate. Folding plugin-email's and the auth service's own origin chains into the resolver is a separate change.
+- 58a9c5b: feat(messaging): HTTP deliveries show their event by name, beside the raw value
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Setup's HTTP delivery list now has an Event column that names the record change behind each webhook delivery in the admin's language: 记录创建, Record updated, Records deleted in bulk, and so on. The Label column beside it still shows the raw value (`data.record.created`), which is what the receiving system gets in the `X-Objectstack-Event` header and has to match on.
+  
+  `sys_http_delivery` gains an optional select column, `event`. The outbox fills it when it writes the row: the label itself when the label is one of the platform's data-event types, and empty otherwise. A flow `http` node's `flow:NODE` label stays empty. No producer passes the value, and a label outside the list can never fail the insert. The Recent and Failures views show Event immediately left of Label, and the option labels ship in all 11 platform locales.
+  
+  The schema sync adds the column on boot. Rows written before this change have no event and show only their label. The table keeps rows for 30 days, so they age out by themselves. Nothing to migrate.
+- bf2ce07: fix(driver-turso): a remote Turso connection no longer declares a row lock it cannot take
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `TursoDriver` inherited `supports.lockRows: true` from the SQL driver in every mode. Its remote mode has no transactions and its `find()` receives no driver options, so a `lockRows` request sent straight to the driver came back with unlocked rows. Remote mode now declares `lockRows: false`. Local and embedded-replica modes keep `true`.
+  
+  Through the engine, a read on a remote Turso object that asks for `lockRows` was already refused, because no transaction can reach that driver. The refusal now names the driver instead. FROM: `428 PRECONDITION_REQUIRED` (no transaction). TO: `501 NOT_IMPLEMENTED` (the driver cannot lock). Nothing that was served is refused, and a predicate delete behaves as before.
+  
+  `@objectstack/service-messaging`: comments only. They no longer say the hook that keeps an unset notification digest empty can be removed; it is still needed on a self-hosted database that carries the old column default.
+- 2a7deab: fix(messaging): the notification template help no longer promises title and body on every topic
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The help under Subject / Title and Body on Setup's notification template form now says what a template on the chosen topic can actually use. That is `{{ topic }}`, plus each value the topic sends, written `{{ name }}` or `{{ payload.name }}` (the topic picker lists them). `{{ title }}` and `{{ body }}` are offered only on topics sent as notifications.
+  
+  The help used to name `{{ title }}` and `{{ body }}` for every topic. The SMS sign-in code and SMS invitation topics fill neither, so an administrator who followed the help sent texts with blanks in them. The help is updated in all 11 platform locales. No rendering changed, and nothing to migrate.
+- f3eff5d: fix: the Setup test email and the administrator-message notification topic speak the reader's language
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - `plugin-email`: "Send test email" sent the subject `ObjectStack mail test` and an English body in every deployment. The mail is now written in the caller's display language (the same one the test's toast already uses, 11 languages) and names the brand it goes out under (the form's From name, else the Branding product name, else the deployment's name) instead of a fixed "ObjectStack" (#40302). With no provider chosen (the page's Provider select is empty and only the manifest default `smtp` answers), the test now asks for a provider first instead of an SMTP host.
+  - `service-messaging`: the `org.announcement` topic (messages an administrator sends from Setup) was registered with English fallbacks only, so the notification settings page showed "Message from an administrator" in every language. Its name and description are now keyed into the package's catalog in all 11 shipped languages (#40309).
+  - `service-settings`: the zh-CN Setup › Email page copy uses full-width punctuation.
+- 896a77f: feat(webhooks): send a test delivery from a webhook's record in Setup
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A webhook record in Setup now has a **Send Test** button. It sends one test delivery to the webhook's URL and tells the operator how it went: delivered with the receiver's status, not delivered with the reason (for example `EGRESS_REFUSED`), or still sending.
+  
+  The test is not a hand-built request. It goes through `POST /api/v1/webhooks/test` (body `{ webhookId }`), which enqueues one delivery on the same HTTP outbox every event uses, so the egress guard, the HMAC signature, the webhook's custom headers, its timeout and the retry schedule all apply, and the attempt is a `sys_http_delivery` row of that webhook. Its body is synthetic (`type: "webhook.test"`, `test: true`, `recordId: null`), never a real record, and it carries `X-Objectstack-Event: webhook.test`; the delivery's Event column shows it as **Test send**.
+  
+  The door admits the same caller as redeliver: signed in, allowed to edit `sys_webhook`, and only for a webhook of the caller's active organization. A webhook that cannot send (stored with `GET`, or whose signing secret or headers cannot be read back) is refused `409 RESOURCE_CONFLICT` and nothing is sent. A hosted kernel serves the same path through the dispatcher's new `/webhooks/test` domain, forwarded to the optional `IWebhookService.handleTest` member; with no member it answers `501 NOT_IMPLEMENTED`.
+- cafae93: feat(webhooks): a webhook's record lists its recent deliveries
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An administrator who opens a webhook in Setup now sees a Recent deliveries list on its record: each delivery's event, status, HTTP status, attempts and last update, newest first. Before, the only place to find them was the global HTTP Deliveries list, searched by the webhook's id.
+  
+  - `@objectstack/plugin-webhooks`: the plugin adds an optional, read-only lookup column, `webhook_id`, to messaging's `sys_http_delivery` (an object extension in its manifest, indexed), pointing at `sys_webhook`. The lookup is what draws the list on the webhook's record page. It lives in this plugin, not on messaging's object, because `sys_webhook` exists only where this plugin is loaded, and messaging is mounted for every app. `sys_webhook` names the list first in its `relatedLists` (`{ list: 'sys_http_delivery.webhook_id', label: 'Recent deliveries' }`, then `'*'` for the record's other tabs), its title translated in all 11 locales; the column's own label is English. The auto-enqueuer passes the stored webhook row's id with each delivery, and so does the Send test door. A webhook declared in code has no row, so its deliveries carry no link and stay in HTTP Deliveries only.
+  - `@objectstack/service-messaging`: `EnqueueHttpInput` gains an optional `webhookId`, which the outbox writes to `webhook_id` on every insert, an ordinary delivery and a parked (never sendable) one alike, wherever the registered `sys_http_delivery` carries that column. A producer that leaves it out writes nothing there, so a flow `http` node's deliveries are unchanged, and an app without plugin-webhooks has no such column.
+  
+  Deleting a webhook keeps its delivery history: the rows stay in HTTP Deliveries with the link cleared (`set_null`), until the table's 30-day retention removes them.
+  
+  The schema sync adds the column on boot where plugin-webhooks is loaded. There is no backfill: rows written before the upgrade still name their webhook in `ref_id`, stay visible in HTTP Deliveries, and age out within 30 days, so each webhook's list fills from the upgrade onward. Nothing to migrate.
+- 76d0eeb: fix(service-messaging): a recipient lookup whose read returns no result set is a failed read, never "no rows"; an unreadable membership read no longer reports a member as outside the organization
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The recipient resolver read any `find` answer that was not a list as an empty list. On the organization filter every in-app recipient passes, that turned a member into an outsider: the message was dropped and the log said the recipient was "not a member of the emitting organization". The user read did the opposite: an id it could not read passed as "no user" and was kept.
+  
+  Now an answer that is not a list (`undefined`, `null`, an envelope) is a failed read, everywhere the resolver reads a list: the organization filter's membership and user reads, `org:members`, `role:`, and a `team:` audience's team and team-membership reads. A failed read reaches nobody it has not already confirmed, and the log says the read could not be read and names the object, never that the recipient is not a member. `emit()` still does not throw on a failed lookup.
+- aa69d0c: feat(messaging, approvals): a channel declares itself a chat channel, and an approval request goes to every chat channel the deployment mounts
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An approval request used to go by chat message only on the one chat channel the approval notifier named by its id. A chat channel another package adds was never asked. Now the channel says what it is, and the notifier asks every channel that says so:
+  
+  - **`MessagingChannel.kind`** (`@objectstack/service-messaging`). A new optional member. `'chat'` means the channel delivers to a person's own account in a chat product, a direct message to a user the person linked. The type of its values is exported as `MessagingChannelKind`. A channel that does not set it is not a chat channel and is asked for exactly what it was asked for before. The Slack channel declares `kind: 'chat'`.
+  - **`MessagingService.getChatChannels()`** (`@objectstack/service-messaging`). A new method. It answers the ids of the chat channels mounted right now, read per call like `getRegisteredChannels()`: a channel provider whose transport is absent is not listed.
+  - **An approval request reaches every mounted chat channel** (`@objectstack/plugin-approvals`). An `approval.requested` notice goes to the inbox, by e-mail, and to each id `getChatChannels()` answers. The approvals plugin's messaging view (`ApprovalMessagingSurface`) gains the optional `getChatChannels?()` it reads. As before, a recipient with no link on a chat channel is skipped there, not failed, and a chat channel that is not mounted is not asked, so nothing is refused or logged on every request.
+  
+  With no chat channel mounted, the request goes to the inbox and by e-mail, as before. With Slack mounted, it also goes by Slack DM, as before.
+  
+  To have a chat channel you ship receive approval requests, add `kind: 'chat'` to the channel object you register.
+  
+  A messaging service without `getChatChannels()` (another implementation of the view) is asked for no chat channel. `ApprovalMessagingSurface.getChannel?()` is no longer read by the notifier; it stays on the type, so a surface that spells it still matches.
+- d866687: feat(security): the access upgrade notice says an adjustment's cell and values in Setup's words, per recipient
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A keyed notification's params (`EmitInput.keyedText.params`) take a keyed-sentence param, `{ key, params, fallback }`: a catalog sentence with holes of its own, rendered in each recipient's language with its own params, else `fallback`. It is taken as a top-level param and as a list item's param. It is one level deep: its params fill a hole by themselves (text, `{ key }`, or a typed label param), never a sentence or a list. `emit()` refuses a malformed one before writing anything, and a stored row holding one is delivered as its literal. The new type is exported as `NotificationSentenceParam`, and `NotificationScalarParam` widens to include it.
+  
+  `@objectstack/plugin-security`'s translation bundle carries the access vocabulary in its `messages` group, in all eleven locales: the operation words, the allowed / record-scope / app-visibility values, the default-visibility values, and one cell sentence per kind of cell. The `en` and `zh-CN` words are Setup's permission-set and upgrade-notice words. The access upgrade notice composes each adjustment's cell (for example `Deal × Create`, `Deal.Amount × Readable`, `permission set “Auditor”`, `default visibility`) and its values (`Allowed`, `Only the owner`, `Whole organization`) from them, per recipient, in place of the cell address and the stored value. A value the cell does not take is still said as stored. The plan's sentence (`os package install --dry-run`) keeps addresses and stored values.
+  
+  After a real upgrade whose only findings are access adjustments, the notice's opening now says the adjustments differ from the upgraded app or no longer apply, not that the upgrade renamed, removed or collided with an item. The notification topic's label and description no longer frame every notice as an upgrade's.
+- d6f762b: feat(messaging): typed permission-set, position and field label params in keyed notification text
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A keyed notification's params (`EmitInput.keyedText.params`) take three more typed label params beside `{ object, fallback }`: `{ permissionSet, fallback }`, `{ position, fallback }` and `{ object, field, fallback }`. Each is resolved for each recipient, and for each inbox reader, the way the metadata routes serve the item: a permission set by `translatePermissionSet` and a position by `translatePosition` over the authored label the producer passes as `fallback`; a field by `translateObject` over the object's served field and its packaged base. The resolve options are the object label param's (the recipient's negotiated locale, the declared fallback chain, the declared `sourceLocale` else `defaultLocale`), so a reader in the deployment's source locale reads the authored label. A `{ key }` param read through `t()` gave that reader the default locale's row instead. Each shape is closed, and `emit()` refuses a malformed one before writing anything. A `{ key }` param keeps its `t()` reading, so rows stored earlier render as before. The new types are exported as `NotificationPermissionSetLabelParam`, `NotificationPositionLabelParam` and `NotificationFieldLabelParam`.
+  
+  The access upgrade notice uses them. An adjusted permission set or position is now named by its typed label param, no longer by a `{ key }` param. The same goes for the set an app adds to an adjusted position and for the position or field a rename leads to. Each resolves over the label the app declares. The plan's sentence (`os package install --dry-run`) still uses API names. The cell and the values are not reworded yet.
+- 97702d7: perf(boot): a boot no longer asks the database about 17 system tables a second time
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `AuditPlugin` (7 tables) and `MessagingServicePlugin` (10 tables) create their system tables when the kernel is ready. The engine's own schema sync has by then covered the same tables in the same boot, so on a database that already has them each plugin repeated the check one table at a time. On a remote libSQL or Turso database that was three sequential round trips per table, 51 per boot, and a hosted environment that had gone idle paid for them before it answered its first visitor.
+  
+  The engine plugin now records which objects its sync covered, and both plugins skip those. They still provision an object that was registered or extended after the sync, one that a later datasource took over, and one whose DDL the driver refused, which is tried again and reported at `error` as before. The placement report and `skipSchemaSync` / `OS_SKIP_SCHEMA_SYNC` behave as they did. Nothing to change in an app.
+- 73cc7be: fix(messaging): an in-app message reaches members of its own organization only
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Every recipient a notification's audience resolves to, whatever audience entry produced it (a user id, a `user:` id, an email address or a selector), is a member of the organization that owns the notification, the one `role:` and `org:members` already resolve in. A user who is not a member of that organization is not a recipient of it: the emit reaches the rest of its audience and says at `warn` which recipients it left out. An audience entry that names something belonging to another organization reaches no one, exactly as one that names nothing. An email address keeps its address, as an email no user holds does. An address no user holds (a phone number, an outside email) is delivered as before, and an emit that no organization owns resolves its audience as before.
+  
+  A flow's notify step judges an address by the members of the same organization, and gives every address no member holds one answer: on a step that does not send email the step fails with one message naming the recipient, instead of reporting a delivery that reached no one; on a step that sends email and another channel, the address is mailed and handed to no other channel. The description of a notify node's `recipients` (the node's config, the spec reference and the flows guide) now says a written or computed address reaches the member of the notification's organization who holds it.
+  
+  What to check after upgrading: a user who should receive an organization's notifications is a member of it (`sys_member`). No metadata or API changed. Nothing to migrate.
+- 72c9d11: fix(core)!: a followed redirect to another origin is sent only the headers that describe the request
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or published type changes; only the headers a followed redirect carries to another origin do -->
+  
+  **BREAKING** for a webhook or a flow `http` node whose receiver redirects to another origin (scheme, host or port), commonly from `http` to `https` or from `example.com` to `www.example.com`, shipped as `patch`: no key an author writes changes. A receiver that works today through such a redirect can start refusing the request. Set the url to the receiver's final address.
+  
+  The outbound-request guard still follows redirects, and still judges every hop. A webhook delivery or a flow `http` request, inline or `durable: true`, keeps every header while the redirect stays within the origin the url names. From the first redirect to another origin on:
+  
+  - It carries `Accept`, `Accept-Language`, `Content-Language`, `Content-Type` and `User-Agent` only: no configured header, no `X-Objectstack-Signature` and no other `X-Objectstack-*` header.
+  - **The body is still sent on.** A `307` or `308` repeats the request with its body at the other origin, as before.
+  - **A refusal ends the delivery.** A `401` or `403` answered after such a redirect is not retried: the delivery is `dead` at once. Its error, or the node's, now names both origins and the remedy.
+  - **A receiver that answers `2xx` without checking the signature shows no error.** The server log has one warning per attempt, naming both origins.
+  - **Correcting the webhook's url helps new deliveries only.** Redelivering an existing row sends it to the url stored on that row.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [e0afdad]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [334088b]
+- Updated dependencies [c4da115]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [083506e]
+- Updated dependencies [62c7d13]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [95b6441]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [896a77f]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [7501e72]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [76a5e67]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [506a279]
+- Updated dependencies [d343cb9]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [b535805]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [dc975f3]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [a783a25]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [51f1c12]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [dcf452f]
+- Updated dependencies [5113048]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [b0396a2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/types@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

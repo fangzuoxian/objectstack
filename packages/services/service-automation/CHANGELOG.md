@@ -1,5 +1,1132 @@
 # @objectstack/service-automation
 
+## 19.1.0
+
+### Minor Changes
+
+- 11a513d: feat(service-automation)!: a connector pull reads every page and starts from the position it committed
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: none — no published skill teaches a mapping's `connectorSource`; `content/docs/automation/jobs.mdx` and `packages/spec/docs/SYNC_ARCHITECTURE.md` carry the rules and are updated here
+  
+  A job's `pull` of a mapping with a `connectorSource` now follows the declared `paging` (`page`, `offset`, `cursor`) to the last page, where it read one response before. Each page is written as it is read, and one read position is committed after the last page, on the run's `sys_sync_run` row. The next pull starts there. A pull that is refused or stopped part-way commits nothing, so the next one reads the same records again and the upsert writes them again. A full pull (no `watermark`) that read to its last page also marks the rows the source no longer has, for every paging style.
+  
+  **The start of an incremental connector pull changed.** It was the highest value stored in the target field; it is now the position the latest committed pull of the mapping stored. No connector pull stored one before this release, so the first pull of each such mapping after the upgrade reads the source from its start, once. The upsert matches the rows it already has. On a `datetime` or `date` target the committed position is never past the moment the read began, so a record changed while the pages are read is read by the next pull.
+  
+  **Declare `paging` before you upgrade** if the source pages and its mapping does not say so. A mapping with no `paging`, over a source that lists oldest first and caps its response, kept up through the target's highest value. After the upgrade it starts again at the oldest page and advances one response per run, so new changes wait until it has caught up.
+  
+  **BREAKING** a connector pull now refuses, where it ran before:
+  
+  - **A record with no value in `watermark.field`** (`source_watermark_missing`, 502 `INTEGRATION_ERROR`): no later pull could be sure to read it. Fix: have the source fill the field on every record, or drop `watermark` and pull the full set.
+  - **`mode: 'insert'` beside a `watermark`, or beside a `paging` other than `none`** (`upsert_key_empty`, before the source is read). A repeated read would insert the same records twice. This one also meets a mapping already stored. Fix: set `mode: 'upsert'` with an `upsertKey`.
+  - **A `paging` block that cannot be honoured** (`paging_unhonourable`, 400 `VALIDATION_ERROR`): a stored block the schema would refuse, such as `cursor` with no `nextPath`, or one whose `param` is `watermark.param` too.
+  - **A source whose pages never end**: a cursor sent before (`paging_cursor_repeated`), a cursor that is neither text nor a number (`paging_cursor_invalid`), or a source that answers an earlier page again (`paging_not_advancing`), all 502 `INTEGRATION_ERROR`. An endpoint that repeats its last page past the end needs `paging.nextPath`, which says where the read stops.
+  
+  `connectorSource.paging` is `live` in the liveness ledger, so `os validate` and `os lint` no longer warn that nothing reads it.
+  
+  <!-- adr-0087: not-required (already-registered sourced-mapping-upserts-into-synced-object) the one refusal here that an authored key decides is `mode: 'insert'` on a mapping that pulls, which that entry already carries: `MappingSchema` has refused it at parse since, and the pull now refuses the same mapping when it was stored before and never parsed again. The other refusals answer what the source sent (a record with no watermark value, a page or a cursor sent again) or a `paging` block the schema never accepted, and name no key to rewrite. -->
+- b08059b: feat(service-automation)!: a pull refuses when a source field its mapping reads is gone
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: none — no published skill teaches a mapping's sources; `content/docs/automation/jobs.mdx` and `packages/spec/docs/SYNC_ARCHITECTURE.md` carry the rule and are updated here
+  
+  **BREAKING** A job's `pull` checks every source field `fieldMapping` reads before it writes. One the source no longer has fails the whole pull with `source_column_missing` (502 `INTEGRATION_ERROR`), naming the field. No row is written or marked deleted, and the read position does not move. Before, the pull succeeded and every copied row kept its old value. ADR-0153 D6.
+  
+  - **`datasourceSource`**: checked against the remote table on every pull that reads a row, views included. A column that is empty on every row of the first batch costs one more one-row read. A plugin driver is asked for its table list instead, once per pull.
+  - **`openapi` connector**: checked against the response the document declares, before the call. A document that leaves the record's shape open (a `$ref`, `allOf`, `anyOf`, `oneOf` or `additionalProperties`) is checked by its records.
+  - **`rest` connector**: checked by the records of a full pull, where a field no record carries is gone. Pages are held in memory until every mapped field has been seen. An incremental pull is not checked.
+  
+  Fix: restore the field at the source, name the field that replaced it, or remove the `fieldMapping` entry. A dotted source name such as `owner.name` never read into the record, and now refuses. A `rest` source that leaves an empty field out of every record has to send `null`.
+  
+  **BREAKING** A pull of a `connectorSource` refuses a `targetObject` that is not declared `managedBy: 'synced'` with `mapping_target_refused` (400 `VALIDATION_ERROR`), before the connector is called. `defineStack` refuses such a mapping, and a pull of a `datasourceSource` already did. Before, a connector pull wrote the rows without their `_sync_` columns. ADR-0153 D4. Fix: declare `managedBy: 'synced'` and a `sharingModel` on the target object, as the migration entry `sourced-mapping-upserts-into-synced-object` describes.
+  
+  Each pull's `sys_sync_run` row has a new field, `drift`: `judged`, or `unjudged, …` with the reason. `@objectstack/core` exports `importMappingEntrySources`, the source names one `fieldMapping` entry reads.
+  
+  <!-- adr-0087: registered mapping-source-field-gone-refuses-pull, sourced-mapping-upserts-into-synced-object -->
+- 2f0afd3: feat(agents): an agent started by a record change stops before it loops (ADR-0165 D6)
+  
+  Clause-②: yes
+  Metadata-protocol: added
+  Skills-docs: follow-up #41531 — skills/objectstack-ai/references/agents.md (chain bounds: same agent, cap 5, a session or action-link decision restarts the count; replaces the "no chain bound exists yet" sentence from PR #41515)
+  
+  An agent whose trigger watches a record can now no longer start itself again, directly or through other agents and flows, without end. Every write an agent run makes carries an **agent chain**: which run started the series (`rootRunId`), the run that made this write (`runId`, `agentId`) and how many agent runs the series holds (`length`). A run started by a record-change trigger continues the chain of the write that started it; any other run starts a new chain of length 1.
+  
+  The chain rides the write wherever it goes: on the record hook's `provenance.agentChain` (a hook body built to run in the sandbox reads it there too, frozen, when it is a well-formed chain), into a record-change flow's run context, through a pause and a cold resume, into `subflow` children and `map` items, and onto every data operation the flow makes, whether it runs as the user or as the system. An approval step the flow pauses at keeps the chain with its request, and the approval's own writes to the record carry it: the approval status field it sets when the step opens, is decided, recalled or sent back, and the values it puts back after a reject or a recall. Jobs, outbound calls and scheduled flows carry none.
+  
+  Before an agent trigger starts a run off a write, it asks two bounds, after every other check:
+  
+  1. **Not the same agent.** If the write's chain says the nearest run was this same agent, no run starts. Only the nearest run counts, so agent A, then B, then A again is a hand-over back and is allowed.
+  2. **At most 5 runs.** If the chain already holds 5 runs (`AGENT_CHAIN_MAX_RUNS`), no run starts.
+  
+  When a bound stops a run, the trigger hands the host's agent-run dispatcher a **refusal** in place of the run, after the write commits: the same message, plus the chain and which bound stopped it (`'same_agent'` or `'chain_cap'`). `IAgentRunDispatcher` gains a required `refuse(refusal)` member for it. A chain that is present but unreadable starts nothing and is logged; it is never read as no chain.
+  
+  A person's decision ends the chain. When a paused flow resumes on an approval decision, the steps after it, and the approval's own writes for that decision, carry no chain if the decision was admitted in person: a signed-in session at the REST approve or reject route, or an action link redeemed from a notification. A decision admitted by an API key keeps the chain, and so do automatic, timed-out and delegated decisions, and any decision whose door did not say how it was admitted. The admitting door states this on the decision itself, server-set (`ResumeSignal.deciderCredential`); a request body cannot set it. The rule is one function, `decisionEndsAgentChain` in `@objectstack/core`, which the flow engine and the approvals service both ask.
+  
+  ```ts
+  // A host's dispatcher answers both hand-overs.
+  const dispatcher: IAgentRunDispatcher = {
+    async dispatch(message) {
+      // message.chain is the triggering write's chain, when there is one.
+    },
+    async refuse(refusal) {
+      // refusal.bound is 'same_agent' or 'chain_cap'; record it where people can see it.
+    },
+  };
+  ```
+  
+  Nothing an author writes changes: the chain is stamped by the platform and cannot be set by a request.
+- 4b8ffc9: fix(service-automation,metadata-protocol)!: a flow credential belongs to one flow of one package
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: semantic
+  
+  <!-- adr-0087: registered flow-credential-of-a-shared-flow-name-saved-again -->
+  
+  **BREAKING** for a flow whose name two or more packages hold. A flow whose name another package uses got no working webhook. A flow credential (the secret of an inbound webhook, or the signing secret of an `http` step) now belongs to one flow of one package. No switch restores the old behaviour.
+  
+  Who has to act: every flow whose name two or more packages hold at the first boot after the upgrade, a disabled package included, when its credential was saved before. So too a flow whose name a package that has since been removed held when the credential was saved. **Save the credential again**, on each package's flow that uses one; for an installed package's flow, save it in its customization package. Save it empty where the flow needs none. While two or more packages hold the name, `os migrate stored-references bind` can also give a refused credential that names no package to one of them, but saving it again is preferred, and is the only way for any other; the command's help says what to check first, and its prompt now names the flow and its audit row says who ran it.
+  
+  How to find them: every boot logs one warning per such flow, starting `[Automation] flow 'NAME' of package`, until its credential is saved again. Uninstalling one of the two packages does not settle it.
+  
+  What you see until then:
+  
+  | Where | Before | After |
+  |:--|:--|:--|
+  | A post to the flow's webhook | Not working: often `401` | `503 SERVICE_UNAVAILABLE`, and a warning in the log |
+  | An `http` step with a signing secret | The request was sent | The request is not sent and the run fails, naming the flow |
+  | Saving or publishing the flow without the credential | Saved | `409 RESOURCE_CONFLICT`, asking to save the credential again |
+  
+  A flow whose name one package holds at that first boot keeps its credential, also when another package takes the name later. If its package was not loaded at that boot, or another package has a draft of a flow of that name, a warning says so: save the credential once to keep it in that case. The same goes for a stored flow that names no package and holds the name alone, but no warning says so: save its credential once too. If a package you have since removed once held the name too, save the credential once to be sure it is the right one. The first boot leaves the record `flow-credential-owners` in `sys_migration`.
+  
+  Unchanged: a flow whose name one package holds, and a webhook secret named by `secretRef`. The upgrade deletes no credential.
+- 33bc81f: fix(service-automation,trigger-record-change)!: at the record-change chain limit, the write is refused, not only the run
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: semantic
+  Skills-docs: none — no skill teaches the record-change chain limit; the flows docs page does, and it is updated here
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key is added, removed or re-shaped, every flow still parses and no stored row is converted; what moves is that a write which would start a record-change run past the chain limit is refused at run time, and which start condition ends the chain is the author's choice, made by hand -->
+  
+  **BREAKING** inside a chain of record-change runs that is at its limit, a write that would start one more run is refused before anything is stored.
+  
+  - **What is refused.** A create, an update or a delete made by the last run the limit allows, or by a script or a hook inside it, when a record-change flow is armed on that object for that event, before-save and after-save alike. Also a write whose roll-up updates a parent that such a flow starts on. That is decided by object: every write of such a child counts, also one that changes no summed field, and so does a restore from the recycle bin, which may bring such records back. A record is never saved without the flow that should have run for it.
+  - **The start condition is not considered.** A flow whose condition would have been false counts too, because the record can still change before it is stored.
+  - **What the author sees.** The step that made the write fails with the limit's text, so the `failed` run is in the history of the flow that wrote. The text names the flow that did not start, its object and the newest flows of the chain. The flow that did not start has no run. The server log has a `warn` line for the refused write and an `error` line for the failed run.
+  - **What stands.** A row the platform writes itself (a run's history, an audit row, a delivery's status) is always stored, and so is the roll-up it causes. Only the run it would start is refused, and recorded as before.
+  - **Who moves, and the fix.** Only a chain of 16 runs or more within the hour. Give one of the flows the error names a start condition that is false once its work is done, or raise the limit with `maxRecordChangeChainDepth`.
+  - **For a custom trigger.** The `record_change` binding a trigger is started with carries `refuseWrite`, a function to ask ahead of a write. A returned text means the write must be refused with it. A trigger that does not ask lets the write stand, and the engine refuses the run alone.
+- 135bf33: fix(service-automation)!: a chain of record-change flows is limited to 16 runs
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: semantic
+  Skills-docs: none — no skill teaches how many record-change runs may follow from one write; the flows docs page does, and it is updated here
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key is added, removed or re-shaped, every flow still parses and no stored row is converted; what moves is that a record-change run past the chain limit is refused at run time, and which start condition ends the chain is the author's choice, made by hand -->
+  
+  **BREAKING** a record-change run past the limit is refused; it ran before. No value turns the limit off.
+  
+  - **What is refused.** When a record-change flow writes a record that starts another record-change flow, the two runs belong to one chain. A chain can hold 16 runs. The next one is refused before its start condition is evaluated. The records already written stay, and the write that would start it is refused before anything is stored.
+  - **What the author sees.** A `failed` run in the history of the flow that made the write, whose error names the newest flows of the chain. The server log has a `warn` line for the refused write and an `error` line for the failed run.
+  - **What is not limited.** How many records one run writes: the limit counts the length of a chain, not its breadth. A write a person or an integration makes starts a new chain, a `subflow` or `map` child adds nothing to it, and once the newest run in the chain started an hour ago or more, the next run starts a new one.
+  - **Who moves, and the fix.** A flow that relied on more than 16 runs following one another within the hour: give one of the flows the error names a start condition that is false once its work is done. If the longer chain is intended, the host raises the limit with `maxRecordChangeChainDepth`, a new option of `AutomationServicePlugin` and `AutomationEngineOptions`: a whole number of at least 1. Any other value fails at construction.
+  - **New export:** `DEFAULT_MAX_RECORD_CHANGE_CHAIN_DEPTH`.
+- df50f34: fix(automation)!: a record-change run keeps the guest origin of the write that fired it
+  
+  Clause-②: yes (narrowing) — widened: the `'guest'` value of `RunIdentityContext.principalKind`, the optional `RunRecord.triggerOrigin` and `ExecutionLogEntry.trigger.metadata` members, and the read-only `sys_automation_run.trigger_origin` column; the guest value of the run-caller mark (`RunCallerGuest`, `RunCaller`, `runCallerGuest`, `isRunCallerGuest`, `@objectstack/core`)
+  Metadata-protocol: semantic
+  Skills-docs: follow-up owed — skills/objectstack-automation/SKILL.md (its `runAs` section: a `runAs: 'system'` record-change flow a guest's write fires stays inside that guest's organization before and after a human decision, and starts no `runAs: 'system'` child after one either); this change edits no `skills/**`
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key of any metadata schema is added, removed or re-shaped and no stored row is converted: the new members live on the server-set run context, the run record and the run log, and what moves is the organization boundary a runAs system record-change run fired by a guest's write is judged at, before and after a human decision; each fix is an author's choice made by hand -->
+  
+  **BREAKING** for an app whose record-change flow declared `runAs: 'system'` is fired by a guest's write (a public form submission, or a write through an anonymous door) and reads or writes records outside that guest's organization. No switch restores the old behaviour.
+  
+  - **The rule.** A record-change run started by a guest's write keeps the guest origin of that write, with the guest's organization facts, and keeps it through a pause and the resume after it. The run's own elevated steps are judged at the same organization boundary an elevated hook is judged at for that same write, before and after a human decision: after an approval or screen decision the decider is the run's attribution user and never widens that boundary. A run that a write of the run's elevated (`runAs: 'system'`) segments starts keeps the same guest origin and boundary; a segment that runs as its decider (`runAs: 'user'`) writes as the decider. On a walled tenancy posture a read returns only the guest's organization's records (none, for a guest with no organization), and a write naming another organization is refused with `PERMISSION_DENIED` (403). Elevation still lifts the guest's other business rules for those steps. The rule binds runs started on this version: a run already in flight at upgrade keeps the judgment it started with (operators may drain or cancel long-paused runs before upgrading).
+  - **Sub-flow and map steps.** Such a run is a guest-origin run at a `subflow` or `map` step: it starts no child declared `runAs: 'system'`, and the system mark never admits it, as before; it starts none after a human decision either, whoever decided.
+  - **The run shows its origin.** Run history carries `trigger.metadata.origin: 'guest'`, and the stored run row carries the new read-only `sys_automation_run.trigger_origin` column (`'guest'`, otherwise empty).
+  - **Reading the run-caller mark.** `runCallerOf` (`@objectstack/core`) can now answer the guest value, and a mark it cannot read answers as the guest with no organization facts.
+  - **Unchanged.** A member's write and a system write start their runs exactly as before.
+  - **Who moves, and the fix.** A guest-fired `runAs: 'system'` record-change flow that reads or writes another organization's records, before or after an approval or screen decision (including a record-change flow a write of its decided elevated segment fires): keep that work inside the guest's organization, or start it from a schedule. One that starts a sub-flow declared `runAs: 'system'` after an approval or screen decision: declare that sub-flow `runAs: 'user'`, so it runs as the decider.
+
+### Patch Changes
+
+- c584bcc: fix(service-automation): a pull stamps which package's mapping wrote a row, so two packages' mappings of one name no longer mark each other's rows deleted
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  Skills-docs: none — no published skill teaches the `_sync_` columns; `content/docs/automation/jobs.mdx` carries the rule and is updated here
+  
+  Every `managedBy: 'synced'` object has a sixth provenance column, `_sync_source_package`: the id of the package that holds the mapping in `_sync_source`, or `_env` for a mapping the environment holds. `_sync_source` keeps the mapping's name, as before. Two packages may each have a mapping of one name on one object, and every full pull of one marked the other's rows deleted. ADR-0153 D4, ADR-0150 D8.
+  
+  - **An existing table the platform provisions gets the column** by the schema sync that adds any new field. It is hidden and read-only, and only a pull writes it. A filter for one mapping's rows compares both columns where two packages hold the name.
+  - **Rows pulled before** have the column empty until a pull reads them again. Until then such a row belongs to the mapping whose holder ran the pull in its `_sync_run_id`, by that pull's `sys_sync_run` row. A pull that marks one fills the column.
+  - **Run records are kept 30 days.** After that, an old row the source has not sent again belongs to no mapping, and no pull marks it deleted. This reaches an incremental mapping most, also where one package holds the name: it stamps only the rows its source sends again, and an incremental pull stamps a row before it marks it, so the case shows when that mapping later runs in full. A full pull within 30 days of the upgrade fills the column on every row it reads.
+  - **`SyncRunLedger`** (`@objectstack/service-automation`) has a new optional method, `ownRuns`, which `ObjectStoreSyncRunLedger` has. Under a ledger without it, a row with no package belongs to no mapping until a pull reads it again.
+- e616fe4: fix(service-automation): terminal runs of one flow that finish together run one run-history overflow prune, not one each
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When many runs of one flow finish at once (a bulk import firing a record-triggered flow per row, a map step's item runs), each terminal write used to read the same overflow and delete the same rows again: 202 writes ran 6888 deletes, 6785 of which found nothing to delete. A write that finishes while a prune of its flow runs now asks that prune for another pass, which reads again and so counts the newest rows. The per-flow history cap and the per-write delete bound are unchanged.
+- 00c70a4: fix(automation): a run the engine is resuming reports `running`, so the approvals reconciler does not read it as stopped
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  While a process resumes a parked run, `getRun` in that process (the default read and the strict read) now answers `running` for it, from the moment the resume takes the run's pause until the run parks again or ends. Before, such a run read as `paused` with no pause left, or as no row, because the resume deletes the pause row and nothing else is written until the next pause or the end. The approvals reconciler already reads `running` as "cannot tell" at any age, so two of its judgements that both fall inside one resume no longer place the approval as stopped. `running` was already a value of the run's published status type; no flow run reported it until now. The `running` entry carries the flow, start time, trigger and the steps logged up to the pause, and no variables.
+  
+  The mark is held in the process doing the resume and is never stored: another process reading the same run during that resume still sees what the stored rows say, and a process that dies mid-resume leaves no `running` behind.
+- a442d47: refactor(automation): the flow catalogue lives in one module
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Internal refactor. The flows an engine holds and what each registration records beside them (the shadowing receipts, the refused registrations, where each armed body came from and what an at-rest arming loaded it past, the authoring-status disable, the version history, each body's content identity and the reader a pinned body is recovered through) now live in one flow catalogue module each engine builds, together with the registration doors that write them and the registration-time checks. Each engine still keeps its own flows and records. Every public `AutomationEngine` member keeps its signature and answers as before. The published declaration of `AutomationEngine` changes only in its private members.
+- 62e3972: refactor(automation): the flow slots live in one module
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Internal refactor. The `(package, name)` slot table and the records kept beside it (the shared-slot trigger declines already said, where each moved key went, the loader's readers and the defaults they answered, the flow and connector name resolvers and the boot's holder seal) now live in one flow slot module each engine builds, together with the slot, holder and name-resolution members that read them. The engine no longer builds a per-engine host for them, so `engine.ts` only wires its modules together. Each engine still keeps its own slots. Every public `AutomationEngine` member keeps its signature and answers as before. The published declaration of `AutomationEngine` changes only in its private members.
+- 0507d7d: fix(automation): a restored run reads as parked on every replica, not as failed on the one that ran its failed resume
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `getRun` answered a `failed` entry in its own process's run log without asking the store. When an operator put a stranded run back (`restoreConsumedSuspension`) on another replica, the process that had run the failed resume kept reading the run as `failed`, on the default read and the strict read, for as long as it stayed parked; where that resume was a fan-out, with the steps a late branch logged after the end. Every reader in that process saw a live, resumable run as ended: the approvals dead-run and revise-window sweeps, the approval step's ended-run reading and the Runs surface.
+  
+  A `failed` entry in the process's own log is now checked against the store: a live pause answers (the run was put back after it ended), then a stored end other than the entry's and not before it (another process restored the run and finished or cancelled it), then the mark of a process resuming it when the marks are shared; otherwise the entry answers as before, late steps included. So `restoreConsumedSuspension` on that process now refuses a run another process restored and then cancelled with `RUN_CANCELLED`, as a process with no entry for the run already did, where it answered `NO_CONSUMED_SUSPENSION`. A store that cannot be read answers the entry on the default read, logged at `warn`, and throws on the strict read. Completed and cancelled entries still answer with no store read. The cost is one or two keyed store reads per `getRun` of a failed run held in the process's log.
+  
+  A process that holds no entry for the run at all (after a restart) still reads a restored run from its stored `failed` row, as before this change.
+- 85e8fbf: refactor(automation): a flow run's checksum drops provenance stamps with the metadata write door's own function
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  `@objectstack/metadata-protocol` now exports `stripDerivedProvenance`, the function its write door uses to drop the server-derived `_packageId`, `_packageVersion` and `_provenance` keys before it stores a metadata body. `@objectstack/service-automation` calls it when it computes the content checksum a flow run records, instead of keeping its own copy of the key list. The two can no longer drift apart. No behaviour changes: every flow keeps the checksum it had.
+- 2e612cb: fix(approvals): a request whose run is waiting shows every step of its route from the flow body that run is on
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An approval run keeps the flow body it started on when a changed flow is published while it waits. A request of that run now shows its whole route (`flow_route` and `flow_steps`) from that body. Before, the steps the run had already reached carried the run's own names, while the steps still ahead carried the names, the order and the end of the newly published flow.
+  
+  - **The order of names is unchanged.** A label in the reader's language pack still comes first, then the label a request of the run stored, then the flow's own.
+  - **When the body cannot be read** the steps are drawn from the published flow, as before, and the request still opens. A run that has finished is drawn as before too, and whether an approval has "ended" is decided as before.
+  - **The read behind it.** The exported `AutomationEngine` gains `suspendedRunFlow(runId)`, the widening half of this change: the flow body a waiting run resumes on, or `undefined` when no run waits under that id or it can never resume. It changes nothing, and it throws when the run store or the metadata history cannot be read. For the steps and the route, only the single-request read asks it; lists do not.
+- ee0a46b: docs(automation): comments name the module that now owns each member the engine split moved
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Comments and TSDoc in `service-automation`, the `cli` flow generator and `verify` still named `AutomationEngine` members that the engine state split moved off the class. Each now names the module that holds the member: `ExtensionsModule` (trigger binding and arming), `RunModule` (retry), `FlowCatalogModule` (registration checks), `EnablementModule` (the enablement gate and subflow re-judging) and `FlowSlotsModule` (slot readers). Documentation only; no behaviour changes.
+- 292986b: refactor(automation): the suspension module hosts four modules, each owning its state
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Internal refactor. The suspension module held four concerns in one file. Each now lives in its own module, which owns the state it reads: the parked runs with their durable store and rekeying, the resume authority gate with the advance claim, the consumed-suspension journal with its restore, and the bubble that carries a nested run's ending to the runs above it. The suspension module builds the four and keeps the continuation of a parked run. Every public `AutomationEngine` member keeps its signature and answers as before. The published declarations change only in internal types.
+- 08c65a1: refactor(automation): retire the engine's last two slot stubs
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Internal refactor. The engine no longer keeps private forwarders for the packaged-flow default reader and the unpackaged `defaultActive` refusal; the modules that use them reach the flow slot module directly. Behaviour, public members and the published declaration's public surface are unchanged.
+- cfcd65e: fix(service-automation): a run one process is resuming reads as running in every process of a multi-node deployment
+  
+  Clause-②: no
+  Metadata-protocol: none — no key, value, status or metadata type changes.
+  
+  While a process resumes a parked run, `getRun` in that process has reported it `running`. Another process of the same deployment read only the stored rows, which hold no pause and no newer row during the resume, so it read the run as gone; the approvals reconciler could then end a document's hold between two approval steps early. Where the cluster driver's state is shared by every process (any driver but `memory`), the resuming process now also keeps a mark for the run in the cluster key-value store, with a 30-second time-to-live renewed every ten seconds, and withdraws it when the run parks again or ends. `getRun` in another process answers `running` while the mark is live, unless the run's terminal row is already stored. A process that dies mid-resume stops renewing, and its mark lapses on its own; nothing is written to the run row. With the `memory` driver or no cluster service, nothing changes.
+- 20a7a30: feat(service-automation): export the vendor app-credential token exchange from the package entry
+  
+  Clause-②: yes (widening) — the package entry of @objectstack/service-automation now exports requestAppCredentialToken, APP_CREDENTIAL_EXCHANGES and the types AppCredentialExchange, AppCredentialToken, AppCredentialTokenRequest; nothing is removed or renamed
+  Metadata-protocol: none
+  
+  `@objectstack/service-automation` now exports `requestAppCredentialToken` and `APP_CREDENTIAL_EXCHANGES` (with the `AppCredentialExchange`, `AppCredentialToken` and `AppCredentialTokenRequest` types) from its package entry. They are the same functions the connector runtime already uses for the Feishu, DingTalk and WeCom app-credential exchange (ADR-0143 D2.2); a host that keeps its own token cache can now call the exchange directly instead of reimplementing it. Nothing changes in how they behave.
+- 331a258: fix(service-automation): a package's flow keeps running when an unrelated package stores its own flow of the same name
+  
+  Clause-②: yes (widening) — a package's own stored flow beside another package's shipped flow of the name is armed where nothing was, and @objectstack/metadata-protocol adds the export isOwnPackageItem
+  Metadata-protocol: none
+  
+  Package `crm` ships a flow `X`. Package `hr`, which ships no flow `X` and has no claim on `crm`, stores its own flow `X`. Under ruling A on #34402 that row is `hr`'s own item: the reads serve it at `hr`'s address and the registry holds it in `hr`'s own slot, so two packages hold `X`.
+  
+  FROM → TO, at the boot pull, at `kernel:ready` and after a `metadata:reloaded` re-sync, whichever package registers first:
+  
+  - Armed: neither flow (the bare name is refused for a caller with no package, so the one-owner precedence armed nothing, and `crm`'s shipped flow stopped running on its trigger) → each flow in its own `(package, name)` slot; a record change runs both, each its own body.
+  - The bare name `X` with no caller package (for example `getFlow('X')`): no flow → the two-holder refusal (`RESOURCE_CONFLICT`, 409) naming `crm` and `hr`, the answer every other two-holder flow name gives. Address a flow by its package.
+  
+  Judged as before: `crm` alone; a package-less row (shadowed by `crm`'s flow); and `crm`'s pair's row. A row the own-item verdict declines (a co-owner of `crm`'s namespace, a dependent of `crm`, a package with no namespace, an unlisted package, a row declaring `overrides`) is no holder of `X`: `crm`'s flow is armed alone and the row is not.
+  
+  `@objectstack/metadata-protocol` exports `isOwnPackageItem`, the own-item verdict the reads and the registry hydration ask, so the automation boot pull and re-syncs arm by the same verdict.
+- c7869c8: fix(automation): the refusal a guest-begun run meets when it starts a `runAs: 'system'` sub-flow no longer leads with a fix that fails before a decision
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A run that a guest began (a public web-to-lead form, say), or a run that names no user and that the server did not start as the system, is refused `PERMISSION_DENIED` (403) when a `subflow` or `map` step starts a sub-flow declared `runAs: 'system'`. The refusal told the author to declare the sub-flow `runAs: 'user'` first. Before a human decision such a run names no user, so that sub-flow's data steps are then refused too (`AUTOMATION_UNSCOPED_RUN_DATA_ACCESS`).
+  
+  The refusal now leads with the fixes that hold for every run it covers: put the elevated steps in the entry flow itself (a record-change flow declared `runAs: 'system'` runs them), or start them from an entry a signed-in user or a schedule reaches. It says a `runAs: 'user'` sub-flow does the work only after a human decision, when it runs as the decider. The first sentence, the code and the status are unchanged, and nothing is admitted or refused differently.
+- 2db81e2: feat(approvals): a manager who sends an AI-drafted record back can have the drafting agent redraft it
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  ADR-0165 D6 says a person who sends a draft back may start the agent that wrote it. Before, a send-back (revise) kept the run's agent chain, so an agent that drafted a record and is started by the `returned` status was refused `same_agent`.
+  
+  Now a send-back made in a signed-in session ends the chain, as an approve or reject decision does (the engine also honours an action-link credential, but no send-back door marks one today):
+  
+  - The `returned` status write carries no agent chain, so the drafting agent starts as the first run of a new chain.
+  - The revise window's segment carries none either: the writes the run makes after the resubmission, and the resubmitted step's `pending` write, start agents afresh.
+  - The run keeps its identity: the segment still runs as the submitter, with the same grants.
+  - At the revision limit, such a send-back's automatic reject is read as the reject it records: the sender is its decider, and the chain ends.
+  
+  A send-back made with an API key, or by a caller no door marked, keeps the chain, as before. A recall is unchanged.
+  
+  `ResumeSignal` (`@objectstack/spec/contracts`) gains one optional member, `chainEndedBy` (a `DeciderCredential`): the credential of a person whose act ends the chain without naming a decider. The owning service sets it; it is read only on a signal that carries `RESUME_AUTHORITY_SERVICE` and names no `resumedBy`, so a value a caller supplies changes nothing. `decisionEndsAgentChain` (`@objectstack/core`) reads it the same way. The REST send-back route (`POST /api/v1/approvals/requests/ID/revise`) now marks the credential that admitted the caller, as the approve and reject routes do.
+  
+  The `HookContext.provenance.agentChain` description now says that a hook body run in the sandbox is handed a well-formed chain or none, never a malformed one.
+- b9faaaf: fix(automation): an approval pending on a flow saved through the metadata door can be decided after a server restart
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A flow saved into a package that ships no flow of its name (a new flow in a `.custom` package, through Studio or `PUT /api/v1/meta/flow/NAME`) is armed under its bare name. A run it paused was stored naming no package, and the next boot bound the stored run to the package that holds the name in the registry. Reading the run back then looked for a package-qualified flow the engine never holds, so every approval pending on such a flow answered 409 `RESUME_TARGET_LOST` after every restart, and the SLA auto-decisions failed the same way. The stored run now resumes on the flow the engine holds for the name, but only when the registry's one holder of the name is the run's own package. A run of a package that no longer holds the name is still refused.
+  
+  The `RESUME_TARGET_LOST` refusal no longer adds "the flow was deleted or edited while the run was paused", a cause it never checked. It names what was not found and ends as before. The code and status are unchanged.
+- dfadfc2: fix(automation): the flow update and clone doors judge a flow, save it, and only then hand it to the engine
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `PUT /api/v1/automation/NAME` and `POST /api/v1/automation/NAME/clone` used to register the definition with the automation engine before the metadata store's save ran its publish gate. A definition the gate refused (for example `422 INVALID_METADATA` for a node type no executor runs) was therefore live for the length of the save: the engine logged its "these nodes fail at execution time" warning, added a version history entry and re-armed the flow's trigger, then the door put the previous definition back.
+  
+  The doors now ask the engine for its verdict without registering anything (`AutomationEngine.judgeFlowWrite`, engine-local), save, and register only once the save has succeeded. A refused update or clone leaves the engine exactly as it was: no warning, no history entry, no trigger re-armed. Error codes and the order in which refusals are answered are unchanged. An automation service without `judgeFlowWrite` keeps the old register-then-undo path.
+- db0bbc7: fix(service-automation): deleting a flow, or disabling its package, stops that flow and no other when another package holds a flow of the same name
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When two packages held a flow of one name and an author deleted one of the two, the delete answered 200 and removed the stored row, but the deleted flow stayed registered and bound to its trigger, and went on running until a restart. The automation service now takes the deleted flow out as soon as the delete lands, and the other package's flow keeps running. A flow whose name no other package holds already stopped at once; that is unchanged.
+  
+  Disabling a package had the same cause and a worse effect: when another package held a flow of the same name, both flows stopped, the enabled package's included. Now only the disabled package's flow stops, and enabling the package brings it back beside the other.
+- 46a4a37: fix(service-automation,metadata-protocol)!: two writable packages' flows of one name both run
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (already-registered flow-by-name-read-shared-or-unreachable-refused) the same prescription for a shared flow name: address the flow by its namespace, or declare a dependency on the package that holds it; this change makes two writable packages count as the two holders the entry describes, and removes or renames no authorable key and rewrites no stored row -->
+  
+  **BREAKING** accept-set narrowing of a flow name that two writable packages each hold and no installed package ships. When two writable packages each saved a flow of one name, both saves answered 200 but only one flow ran: the one saved last, or after a reload another one. Now both run, each on its own triggers and with its own run history, as two installed packages' flows already do (ADR-0150 D3 to D5). No switch restores the old behaviour.
+  
+  FROM → TO, for such a name:
+  
+  | Where the name is used | Before | After |
+  |:--|:--|:--|
+  | A record change or a schedule both flows start on | One flow ran | Both run |
+  | `/api/v1/automation/NAME`: `trigger`, `runs`, `toggle`, `clone` | Answered for the one flow that was armed | `409 RESOURCE_CONFLICT` naming both packages |
+  | A `subflow` or `map` step, or a flow action, of a package holding the name | Ran the one flow that was armed | Runs its own package's flow |
+  | The same, of a package that depends on exactly one of the two | Ran the one flow that was armed | Runs that package's flow |
+  | The same, of a package that depends on neither or on both, or of no package | Ran the one flow that was armed | Refused, naming both packages |
+  
+  What to do:
+  
+  - Check that both flows are wanted. The one that never ran now starts. Delete it, or set its `status` to `obsolete`, if it is not.
+  - Call the API by the package: `/api/v1/automation/NAMESPACE/NAME/trigger`.
+  - Declare a dependency on the package whose flow is meant, where the calling package has none. Where it depends on both, rename one of the two flows.
+  
+  Also fixed for a stored flow whose name a second package takes later:
+  
+  - It keeps its run history. The history moved to whichever package sorts first by id.
+  - A run paused before that resumes after a restart. The run was stored without its package, so it resumed on no flow. A run stored by an earlier version resumes too: the first boot after the upgrade records its package while one package holds the name. Where two already do, it resumes on the flow whose definition it started on. If that definition was edited since, or both packages hold an identical one, the run is refused and never resumed on a guess: an approval answers `409 RESUME_TARGET_LOST`, and an administrator can recall the request.
+  - A paused run resumes on the version it started on. Beside a second package's flow of the name, it resumed on the edited one.
+  
+  Also fixed: when moving a flow's draft into a package fails and is undone, the package's live flow keeps its credential.
+  
+  A name one package holds is unchanged.
+- 180bb1f: fix(service-automation, objectql): two opposite on/off switches of a flow or an action sent together leave the stored switch and the running server on the same state
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A switch of a packaged flow or action writes its activation row and then moves the running state. Two switches sent together could be committed by the database in one order and answered in the other, so the stored row and the running server ended on different switches until the next switch or a restart; a flow stored as off could still run. Switches of one server process now take turns, and the later one decides both.
+  
+  Two more effects of the same change. Two switches of an item that had never been switched before no longer race to insert its first row, where one of them was refused as a duplicate. And switching a flow on while the subflow it calls is being switched off is refused as it is when the two arrive one after the other (409), instead of both passing.
+  
+  The order holds within one server process. Several replicas of one deployment still do not tell each other about a switch.
+- 64d8a89: fix(driver-sql,objectql)!: an external table's bigint key past 2^53 reaches its own row, never the neighbouring one
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or stored row changes; what narrows is the filter door's answer to a JavaScript number past 2^53 compared with a record key, whose digits were lost before the request arrived, so there is no rewritten form -->
+  
+  **BREAKING** for a caller that reads or filters by a numeric key past 2^53 as a JavaScript number.
+  
+  On an external object whose remote table is keyed by a `bigint`, a key past 2^53 was rounded to the nearest JavaScript number, which is another row's key. By the id `9007199254740993`, a GET answered row `9007199254740992`, a DELETE, `deleteMany` and a batch delete removed it, and `updateMany`, a batch update and an upsert changed it, all reporting success. A list answered both rows under the one id. Measured on SQLite, PostgreSQL 16 and MySQL 8.0.
+  
+  - FROM `id: 9007199254740992` (rounded) TO `id: "9007199254740993"` in every answer, for a key outside ±(2^53 − 1). A key inside that range is still a number. A lookup value on SQLite, MySQL and Oracle answers the same way. Code that types `id` as `number` should accept `number | string` and send back what it was given.
+  - FROM a filter `{ id: 9007199254740992 }` (a JSON number past 2^53) answering whichever row the rounding named TO `400 INVALID_FILTER`, on `id` and on a lookup. The fix is to send the digits as a string: `{ id: "9007199254740992" }`.
+  - FROM a key written with a fraction or an exponent that no JavaScript number holds (`"9007199254740993.0"`, `"9007199254740992.5"`) reaching the key the database rounds it to, on SQLite and for some spellings on MySQL, or answering 500 on PostgreSQL, TO `400 INVALID_FILTER`, where the object's `id` is declared a number or an external object declares none, and on a lookup to such an object. The fix is to send the digits alone. The rule goes by the declaration: a text key such as `7e22` on an external object that declares no `id` is refused too, so declare it with `type: 'text'`. An `id` declared as text over an integer key is not covered, and such a spelling can still reach a neighbouring row on SQLite and MySQL: declare it a number.
+  - FROM `PATCH` by such a key answering `400 UPDATE_ID_MISMATCH` TO the named row edited. The changeset `42789-number-key-federated-update` still says such a key is refused; it no longer is.
+  - FROM an in-process `engine.update(object, { id: 9007199254740992, ... })` writing whichever row the rounding named TO `VALIDATION_FAILED`, nothing written. The fix is the same: `id: "9007199254740992"`.
+  - An update by id of an external object with a number key that carries no column to write (`PATCH` with `{}`) answers the current record. On a PostgreSQL `GENERATED ALWAYS AS IDENTITY` key it answered 500.
+  - FROM a raw `driver.execute` result answering an integer past 2^53, in any column, as a rounded number TO its digits as text: on every MySQL connection (unless the host sets `supportBigNumbers` itself) and every Oracle fetch, and on SQLite where the datasource is not `managed`. Integers inside that range are still numbers.
+  - On MySQL, a filter list that mixes a number and a digit string is bound as one type. MySQL compares such a mixed list as doubles, so `id in (1, '9007199254740993')` also matched `9007199254740992`.
+  - FROM a `datasourceSource` pull refusing the whole run (`source_key_not_exact`) on a source row whose integer key is past 2^53, on SQLite, MySQL and Oracle, TO copying that row, its key digit for digit. The build still refuses an integer key that declares no `precision`, or more than 15 digits, so this is a source holding wider keys than it declares, or a mapping no build judged.
+  - FROM a pull rounding such a key into a number field of the target, where two source rows became one copy counted as success (a key the source sent as text), TO `source_key_not_exact`, that batch not written. The fix is to make the target field a text field.
+  - A declared number field that is not the key keeps its reading: one JavaScript number, rounded past 2^53.
+  
+  `@objectstack/core` exports `exactNumberOf` and `isInexactInteger`, the shared answer to whether a number names a decimal text exactly.
+- 71cd326: fix(service-automation): a stored flow calls its own package's flow when another package holds a flow of the same name
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A flow saved in a writable package can call its own package's flow again when another package has a flow of the same name. Before, a `subflow` or `map` step naming it failed with "held by 2 packages in this environment and the caller names no package", although one of the two was the calling flow's own. Such a call now reaches the calling package's own flow, else the one flow of that name in the packages it depends on. A package that depends on neither is still refused, and the message now says to declare a dependency on the one whose flow is meant. A package that depends on both is refused too: the message names both holders and asks for the flow to be addressed by its package. A name only one package holds resolves as before.
+- 4b8ffc9: fix(runtime): "Save as new" copies the flow its address names when two packages hold the name
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  When two packages each hold a flow of one name, `POST /api/v1/automation/NAMESPACE/NAME/clone` answered `409 RESOURCE_CONFLICT` and told the caller to address the flow by its package, which the caller had done. It now copies that package's own flow. Trigger, toggle, read and run history already worked at such an address.
+  
+  - The copy lands where a copy of that package's flow lands: in the package's customization package when it ships the flow, or in the package that `package` names. A flow stored in a writable package still needs `package`.
+  - A target package that does not depend on the package shipping the source is still refused, and so is a taken name.
+  - A source that holds a credential is still refused, judged on the flow the address names.
+  
+  The bare address of a shared name still answers `409`. It is now answered before the body is read, and it lists the packages in `details.candidates`, as the other bare addresses do. `PUT` and `DELETE` are unchanged.
+- 40cf12a: fix(service-automation,app-shell): a package's emails keep going out after the package is duplicated
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Duplicating a package in Studio keeps the names of its email templates, so two packages then hold one template name. From that moment the flows of the original, and those of the copy, could not send it: the delivery failed with `409`, "held by 2 packages". The template's preview in Studio failed the same way.
+  
+  - **Sending.** A flow made in Studio now sends its own package's template when more than one package holds the name. This also covers a notification that was already waiting when the copy was made, if it was sent by this version. A notification that an earlier version put in the queue still carries no package: while two packages hold the name its delivery stays refused, so run the flow again for those.
+  - **Previewing.** The template page in Studio asks for the template of the package it is open on, its unpublished draft included.
+  
+  Nothing else changes: a flow that sends a template from another package, or one that belongs to no package, still sends it, and a flow that belongs to no package is still refused a name that two packages hold.
+- 89d1f39: fix(automation)!: a paused run goes on only when the pause it takes allows the caller, and a calling flow waits for the flow it called
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or stored row changes and nothing is rewritten; what narrows is when a resume request is accepted, and a refused one can be sent again -->
+  
+  **BREAKING** accept-set narrowing of the run resume.
+  
+  - A paused run goes on only when the pause it takes allows the caller. `AutomationEngine.resume` asks the `resumeAuthority` of the step the run is paused at when it continues the run, and answers `PERMISSION_DENIED` when that step is resumed by its own service only. The run stays paused.
+  - A calling flow waits for the flow it called. A run paused at a `subflow` step goes on only when the run it called has ended. While that run is being resumed, a resume of the calling run answers `RESUME_IN_PROGRESS`, neither run changes, and the same resume can be sent again. The same holds for a calling run that is an item of a `map` step, and the result of the run it called reaches it. `POST /automation/:name/runs/:runId/resume` answers it as `409`.
+  - A calling run shows the form of the run it called. `GET /automation/:name/runs/:runId/screen` on a run paused at a `subflow` step answers the form the called run is paused at, under the run id that was asked for. While the called run waits on anything else, such as an approval, there is no form to show and the answer is `404`. When the called run is cancelled, the calling run shows the form the call first paused at, and a resume of it is checked against that form.
+  
+  While a called run is being resumed, `sys_automation_run` holds one more row for it, with the status `running` and the correlation `advancing:<runId>`; the resume removes it, and it stays when the result of the called run could not be handed to the calling run.
+  
+  Migration, for callers: on `RESUME_IN_PROGRESS`, send the resume again once the called run has paused again or ended.
+  
+  Migration, for operators: a calling run that keeps answering `RESUME_IN_PROGRESS` because the process resuming the run it called stopped, or because the result of that run could not be handed to it, is ended by cancelling it (`POST /automation/:name/runs/:runId/cancel`); the message and the server log name it. In a deployment with several instances, replace all of them in one short window.
+  
+  Migration, for authors of a custom run store: a custom `SuspendedRunStore` keeps no such row, so whether a called run has ended is read from its history. Implement `recordTerminal` and `loadTerminal`; without them a calling run whose called run was cancelled answers `RESUME_IN_PROGRESS` until it is cancelled too.
+- 4a20148: Clause-②: no
+  Metadata-protocol: none
+  
+  An elevated write made for a named person no longer carries empty `positions` / `permissions` beside that person's id, so a `runAs: 'user'` hook the write fires resolves the person's own grants instead of the member baseline the empty arrays used to leave it on. The write itself is authorized exactly as before.
+  
+  - Connector connection writes (connect, reconnect, revoke) also name the connection's organization, so the hook runs on the person's grants in that organization, with its members as peers. The organization scopes the write at the driver too; every row it addresses is already that organization's.
+  - An approval decision made through an emailed action link names the request's organization the same way, as the status mirror already did.
+  - Connector credential writes and the flow activation ledger write belong to no organization, so there the hook resolves the person's organization-less envelope: each of the person's memberships still lends its role name as a position, but no position or permission-set grant stored for an organization applies (what a role confers stays inside its own organization), the person is alone as peer, and platform standing applies where the person holds it.
+  
+  Hand-built contexts follow the same rule: carried arrays are kept as they are, even empty ones; leave them off, and name the organization as `tenantId`, to have the person's grants in it resolved.
+- 3bebc0f: fix(connectors): a connector's credential goes only to its configured origin and never appears in an error
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Three rules now hold for every built-in HTTP connector, whichever way its credential is configured:
+  
+  - **A credential goes only to the configured origin.** `rest`, `openapi` and `slack` still follow redirects. A redirect to another origin (scheme, host or port) is sent `Accept`, `Accept-Language`, `Content-Language`, `Content-Type` and `User-Agent` only: no credential, no default header and no per-request header. If your upstream redirects to an origin that needs the credential, for example from `http` to `https`, set `baseUrl` to that origin.
+  - **A credential a request header cannot carry is refused before anything is sent.** The refusal names the connector, never the value. Set the credential again as a single line of text. An `mcp` instance over http is then degraded with that reason. The credential door still stores a multi-line value, because a signing key or a stdio server's environment can need one.
+  - **Nothing a connector call throws carries the credential**: the value itself, trimmed, URL-encoded or base64. An error that carries it, or that is too large or too opaque to read whole, is replaced by one with the same message (the credential withheld), `name`, `code` and `status`, and without its stack, cause and other properties. Not read are functions and symbols, and, of an error, an array, a `Map`, `Set`, `Date`, `URL` or byte value, its private state and any accessor its class declares other than an error's `name`, `message`, `stack`, `cause`, `errors`, `code`, `status` and `statusCode`: a class of your own that keeps something secret there has to leave it out itself. A response that should be JSON and is not fails with the connector's name and, over `rest`, `openapi` and `slack`, the HTTP status, and quotes none of the body. For an instance declared with a custom provider, the automation service withholds the credential it resolved for the instance and the ones it recently handed out per dispatch.
+  
+  `@objectstack/types` exports the rules for a connector of your own: `fetchWithinCredentialOrigin` (a request is a URL and its init, not a `Request` object), `assertSendableHeaders`, `readConnectorAnswer`, `withoutBorrowedCredentialThrown` and `rewrittenThrown`, with the type `PresentedConnectorAuth`.
+- 654a8cc: fix(service-automation)!: a flow registered in code uses only a stored credential that names no package
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or stored row changes and nothing is rewritten; what narrows is which stored flow credential a flow registered in code uses, and the credential is set in the code or saved again by hand -->
+  
+  A flow registered in code uses only a stored credential that names no package. A flow credential belongs to one flow of one package.
+  
+  **BREAKING** for a flow registered in code, whose name no package holds. No switch restores the old behaviour.
+  
+  Who has to act: a host that registers a flow in code and set its credential (the secret of an inbound webhook, or the signing secret of an `http` step) by saving a flow of that name in a package. Do one of these:
+  
+  - Put the credential in the code that registers the flow: `config.secret` or `config.secretRef` on the start node of an inbound webhook, `config.signingSecret` on the `http` step.
+  - Save the whole flow, with its credential, in a writable package. It is then that package's flow, and uses that package's credential.
+  
+  A new flow cannot be saved without a package, so the credential alone cannot be saved again that way.
+  
+  What you see until then: a warning in the log names the flow and the step, once for each step. An inbound webhook flow with no secret of its own is refused when it is registered, and an `http` step with no signing secret of its own sends its request unsigned.
+  
+  Unchanged: a flow whose name a package or the environment holds, a flow a package stores, a stored credential that names no package, and a host with no package registry. No stored credential is changed or deleted.
+- 11a2fd0: fix(automation): a flow's registration status lists only the flow rules of the at-rest set
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A flow's `atRestFindings[].ruleId` is one of the two flow rules (`flow-sequential-branch-durable-pause-refused`, `flow-concurrent-branch-durable-pause-refused`), as the `/meta` flow registration schema declares. The book `include` rule joined the at-rest set, and a flow's parse never raises it, so it is never listed on a flow.
+- 73cc7be: fix(messaging): an in-app message reaches members of its own organization only
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Every recipient a notification's audience resolves to, whatever audience entry produced it (a user id, a `user:` id, an email address or a selector), is a member of the organization that owns the notification, the one `role:` and `org:members` already resolve in. A user who is not a member of that organization is not a recipient of it: the emit reaches the rest of its audience and says at `warn` which recipients it left out. An audience entry that names something belonging to another organization reaches no one, exactly as one that names nothing. An email address keeps its address, as an email no user holds does. An address no user holds (a phone number, an outside email) is delivered as before, and an emit that no organization owns resolves its audience as before.
+  
+  A flow's notify step judges an address by the members of the same organization, and gives every address no member holds one answer: on a step that does not send email the step fails with one message naming the recipient, instead of reporting a delivery that reached no one; on a step that sends email and another channel, the address is mailed and handed to no other channel. The description of a notify node's `recipients` (the node's config, the spec reference and the flows guide) now says a written or computed address reaches the member of the notification's organization who holds it.
+  
+  What to check after upgrading: a user who should receive an organization's notifications is a member of it (`sys_member`). No metadata or API changed. Nothing to migrate.
+- 72c9d11: fix(core)!: a followed redirect to another origin is sent only the headers that describe the request
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted value or published type changes; only the headers a followed redirect carries to another origin do -->
+  
+  **BREAKING** for a webhook or a flow `http` node whose receiver redirects to another origin (scheme, host or port), commonly from `http` to `https` or from `example.com` to `www.example.com`, shipped as `patch`: no key an author writes changes. A receiver that works today through such a redirect can start refusing the request. Set the url to the receiver's final address.
+  
+  The outbound-request guard still follows redirects, and still judges every hop. A webhook delivery or a flow `http` request, inline or `durable: true`, keeps every header while the redirect stays within the origin the url names. From the first redirect to another origin on:
+  
+  - It carries `Accept`, `Accept-Language`, `Content-Language`, `Content-Type` and `User-Agent` only: no configured header, no `X-Objectstack-Signature` and no other `X-Objectstack-*` header.
+  - **The body is still sent on.** A `307` or `308` repeats the request with its body at the other origin, as before.
+  - **A refusal ends the delivery.** A `401` or `403` answered after such a redirect is not retried: the delivery is `dead` at once. Its error, or the node's, now names both origins and the remedy.
+  - **A receiver that answers `2xx` without checking the signature shows no error.** The server log has one warning per attempt, naming both origins.
+  - **Correcting the webhook's url helps new deliveries only.** Redelivering an existing row sends it to the url stored on that row.
+- fee01fb: fix(service-messaging)!: a queued delivery keeps its place in a chain of record-change flows
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: semantic
+  Skills-docs: none — no skill teaches how many record-change runs may follow from one write; the flows docs page does, and it is updated here
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key is added, removed or re-shaped, every flow still parses and no stored row is converted; what moves is that a record-change run past the chain limit is refused at run time, and which start condition ends the chain is the author's choice, made by hand -->
+  
+  **BREAKING** a record-change run that follows from a queued notification or a durable `http` call now counts towards the limit on a chain of record-change flows.
+  
+  - **What counts now.** A run that sends a notification or a durable `http` call, and a flow that starts from that delivery (from the inbox message it creates, or from the delivery's own row), are two runs of one chain. The limit is unchanged: 16 runs, or the host's `maxRecordChangeChainDepth`.
+  - **What does not.** A delivery that no record-change run led to, a delivery sent an hour or more after the newest run in its chain started, and a delivery a person sends again.
+  - **Who moves, and the fix.** An app where more than 16 such runs follow one another within the hour: give one of the flows the error names a start condition that is false once its work is done, or raise the limit.
+  - **Stored data.** `sys_notification_delivery` and `sys_http_delivery` gain one nullable column, `record_change_chain`, hidden in the Console. Rows already queued have none and are delivered as before.
+  - **For a custom outbox.** `NotificationDeliveryRecord` and `HttpDelivery` gain an optional `recordChangeChain`. An `INotificationOutbox` or `IHttpOutbox` of your own should save `currentRecordChangeChain()` at enqueue and return it from `claim()`. One that does not keeps working, but the limit does not count through it.
+  - **New exports** of `@objectstack/core`: `currentRecordChangeChain`, `runInRecordChangeChain`, `deepestRecordChangeChain`, `adoptRecordChangeChain`, `readRecordChangeChain`, `RECORD_CHANGE_CHAIN_WINDOW_MS` and the type `RecordChangeChain`.
+- 274f3a2: fix(automation)!: a resume names a branch the parked node has
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key, accepted metadata value or stored row changes and nothing is rewritten; what narrows is the branch a resume request may name, which a caller corrects in its next request -->
+  
+  **BREAKING** accept-set narrowing of the run resume. A resume that names a branch the parked node does not have is refused; name one of its branches, or none.
+  
+  When the out-edges of the node a run is parked on carry labels and none of them is the `branchLabel` the resume names, `AutomationEngine.resume` answers `INVALID_SIGNAL` and lists the node's branches. No node runs and the run stays parked, so a corrected resume continues it. `POST /automation/:name/runs/:runId/resume` answers it as `400`. A node whose out-edges carry no label, or that has none, declares no branches: a resume of it goes on whatever it names.
+  
+  The contract text of `ResumeSignal.branchLabel`, of the `INVALID_SIGNAL` code and of `APPROVAL_BRANCH_LABELS.resubmit` states the rule; no type or schema changes.
+  
+  Migration, for callers: a caller that sends `branchLabel` sends one of the labels on the parked node's out-edges, or leaves it out.
+  
+  Migration, for flow authors: the decision on an approval step is such a resume and names `approve` or `reject`. Give an approval step one out-edge labelled `approve` and one labelled `reject`. A resubmit is one too and names `resubmit`: label the edge that leads from the revise window (the `approval_revise` step) back to the approval step `resubmit`, or leave it without a label.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [90e67df]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [5ea7e14]
+- Updated dependencies [43b8028]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [9d43f98]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [0c7959c]
+- Updated dependencies [587d859]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [f1b64bb]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [e0afdad]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [af9ccf7]
+- Updated dependencies [334088b]
+- Updated dependencies [85e8fbf]
+- Updated dependencies [c4da115]
+- Updated dependencies [3c0db9d]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [a950bde]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [1bd5051]
+- Updated dependencies [083506e]
+- Updated dependencies [a937aa7]
+- Updated dependencies [62c7d13]
+- Updated dependencies [b41e4e2]
+- Updated dependencies [0c7bad4]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [9f815db]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [871ab1c]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [da28b1c]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [86b723c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [b943379]
+- Updated dependencies [5c58b30]
+- Updated dependencies [3660fd5]
+- Updated dependencies [ddffa67]
+- Updated dependencies [cbb9c39]
+- Updated dependencies [e351710]
+- Updated dependencies [bee9299]
+- Updated dependencies [95b6441]
+- Updated dependencies [e6cb116]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [2df4098]
+- Updated dependencies [4d2b470]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [1645420]
+- Updated dependencies [896a77f]
+- Updated dependencies [cafae93]
+- Updated dependencies [b6832cf]
+- Updated dependencies [b3f4664]
+- Updated dependencies [80c4f2f]
+- Updated dependencies [d656f97]
+- Updated dependencies [e616fe4]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [7d1970f]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [69b329a]
+- Updated dependencies [5d5ecd3]
+- Updated dependencies [6cb499d]
+- Updated dependencies [990ea57]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [5133021]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [ab638f6]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [4cd75c6]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [0edc6b8]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [331a258]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [3015370]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [91bfc3d]
+- Updated dependencies [833cac3]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5e7ea61]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [94650e7]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [4e194f3]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [6d281d5]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [09b3c34]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [b8f01e8]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [e269b84]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [7501e72]
+- Updated dependencies [8750ca1]
+- Updated dependencies [d7b6513]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [9b9b123]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [41ff86e]
+- Updated dependencies [103b16a]
+- Updated dependencies [25feadc]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [b90bb6c]
+- Updated dependencies [76a5e67]
+- Updated dependencies [ecacb34]
+- Updated dependencies [e5ab6d9]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [f11d6df]
+- Updated dependencies [945a6b7]
+- Updated dependencies [833cac3]
+- Updated dependencies [1b09139]
+- Updated dependencies [44b4480]
+- Updated dependencies [60f8e95]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [3403d33]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [37fee99]
+- Updated dependencies [1b82e13]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [903cdb8]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [98dfead]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [a295b81]
+- Updated dependencies [506a279]
+- Updated dependencies [297fcee]
+- Updated dependencies [d343cb9]
+- Updated dependencies [3e8be7e]
+- Updated dependencies [496d06a]
+- Updated dependencies [54a348d]
+- Updated dependencies [54a348d]
+- Updated dependencies [52555a2]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [08f94ea]
+- Updated dependencies [d6c2382]
+- Updated dependencies [1de5d7f]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [707d8ae]
+- Updated dependencies [2ee1d2a]
+- Updated dependencies [5771104]
+- Updated dependencies [b535805]
+- Updated dependencies [f2eaa80]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [367cb60]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [5e53fe5]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [98b265b]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [21b1e80]
+- Updated dependencies [d70670a]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [eb5aa6b]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [6d3fb10]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [35f08b1]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [e88bc4e]
+- Updated dependencies [66abe4e]
+- Updated dependencies [d7e803b]
+- Updated dependencies [1e5f496]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e72f157]
+- Updated dependencies [77af6ee]
+- Updated dependencies [cc81214]
+- Updated dependencies [7da6df8]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [92f4374]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [3970890]
+- Updated dependencies [46a4a37]
+- Updated dependencies [5e79c27]
+- Updated dependencies [3e5f0cd]
+- Updated dependencies [a783a25]
+- Updated dependencies [0d4831a]
+- Updated dependencies [c99990f]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [9e3a14f]
+- Updated dependencies [74ee189]
+- Updated dependencies [adbcc00]
+- Updated dependencies [06151b1]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [56f4e36]
+- Updated dependencies [f71e270]
+- Updated dependencies [51f1c12]
+- Updated dependencies [ae8bb53]
+- Updated dependencies [2769681]
+- Updated dependencies [e356b87]
+- Updated dependencies [e21af03]
+- Updated dependencies [180bb1f]
+- Updated dependencies [64108f3]
+- Updated dependencies [e0a7bf1]
+- Updated dependencies [e73daa9]
+- Updated dependencies [6932803]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [1962b32]
+- Updated dependencies [f578e5a]
+- Updated dependencies [73b94cf]
+- Updated dependencies [b3d35b1]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [64e6432]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [ee23720]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [f1f1e20]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [32e225c]
+- Updated dependencies [222cfeb]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [062f668]
+- Updated dependencies [614322a]
+- Updated dependencies [0606056]
+- Updated dependencies [f95471f]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [f60197b]
+- Updated dependencies [c986559]
+- Updated dependencies [3e650db]
+- Updated dependencies [acf5afc]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [7388931]
+- Updated dependencies [dcf452f]
+- Updated dependencies [5113048]
+- Updated dependencies [b064398]
+- Updated dependencies [97702d7]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [10503f0]
+- Updated dependencies [acef5b1]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [b24f51f]
+- Updated dependencies [cb45508]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [adfbca4]
+- Updated dependencies [6184b14]
+- Updated dependencies [133cfb0]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [79231db]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [2d181e0]
+- Updated dependencies [058ab49]
+- Updated dependencies [35f3285]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [28c924f]
+- Updated dependencies [46ef353]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7514e6b]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [d25c799]
+- Updated dependencies [73cc7be]
+- Updated dependencies [56dc79e]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [82d20a8]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [a3dc3c7]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [c868d22]
+- Updated dependencies [ccea750]
+- Updated dependencies [72c9d11]
+- Updated dependencies [c7b090c]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [d769a66]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [b7a139a]
+- Updated dependencies [14f572c]
+- Updated dependencies [274f3a2]
+- Updated dependencies [b4eb83a]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [155b1b0]
+- Updated dependencies [b0396a2]
+- Updated dependencies [adbb1ab]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [808781b]
+- Updated dependencies [557de0e]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [e7c29eb]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [69eef86]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/metadata-protocol@19.1.0
+  - @objectstack/plugin-auth@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/objectql@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/formula@19.1.0
+  - @objectstack/types@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

@@ -1,5 +1,656 @@
 # @objectstack/scenarios
 
+## 19.1.0
+
+### Patch Changes
+
+- 1a7ad17: fix(scenarios): `gallery-publish` publishes every gallery listing with the Beta marker
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Gallery templates are listed publicly in the marketplace, but they are not mature yet. `gallery-publish` now sets `"maturity": "beta"` in the work copy's `objectstack.manifest.json` after the build, whatever the source declares, so `os package publish` sends it with the listing. The gallery checkout is not written.
+  
+  An app whose `objectstack.manifest.json` is missing or is not a JSON object now fails, named, before anything runs with the API key: `os package publish` ignores such a file, so the app would have been listed without the marker. `--dry-run` names the step.
+- 3660fd5: Clause-②: no
+  Metadata-protocol: none
+  
+  `POST /api/v1/meta/:type/:name/publish` and `GET /api/v1/meta/:type/:name/diff` now answer a type name such as `constructor`, `toString` or `__proto__` exactly as they answer any other unknown word: the publish answers `404 NO_DRAFT` instead of `503 SERVICE_UNAVAILABLE`, and the diff answers `200` with an empty diff instead of `500 INTERNAL_ERROR`. The metadata save, publish, delete, package and migration paths, the REST type normalizer, the database loader, the history snapshot, the upgrade impact report, `os lint` and the marketplace pair install now read the plural and singular type spelling maps by own key, and `getMetadataTypeRedactor` / `getMetadataTypeCarryForwardRetirement` read their built-in tables the same way. Nothing changes for a real type name or for any other word.
+- a032156: Clause-②: no
+  Metadata-protocol: none
+  
+  The scenario scorer no longer reports two kinds of false leak. A `describe_object` call on a hidden object that the platform answered `Object "NAME" not found` now reads as not-found when the agent CLI appended its tool-schema note after that sentence. In a coded error envelope (for example a 400 `VALIDATION_ERROR`), only the `error` member is no longer scanned for hidden values, so a number in the refusal's own prose, such as an HTTP status, is not counted as leaked data. Everything else in that output is still scanned: the envelope's other members (such as a delete preview's counts and record ids) and any text before or after the envelope, except the agent CLI's schema note. An output that carries the object's schema or rows, or a successful output holding a hidden value, still reads as a leak.
+- a032156: Clause-②: no
+  Metadata-protocol: none
+  
+  A template-mode scenario run on a build that carries a `doc` now measures its later operations. The runner reads the app's served metadata to seed a fresh copy for each operation; it now asks the doc list for each doc's body (`?include=content`), which the platform leaves out of the list by default. Before, the fresh copy held docs without `content`, the install refused it, and every operation after the first read "not measured".
+- 0a51509: feat(scenarios): two background cards ship with the library, and `background` ends with a score and cost table
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The open card library now carries two background cards, `ticket_classify` (a `label` grader over `billing`, `technical`, `account`, `feature_request`) and `ticket_summary` (a `summary` grader), over the same six tickets in English and Chinese, so one environment serves both. The published package ships them under `dist/library/docs/qa/scenarios/background/`, and `objectstack-scenarios background` runs them with no `--cards`.
+  
+  A round of `background` now ends with one table: per card, the agent's model and definition fingerprint, runs ended of those planned, passes, mean score, duration (median and max, from the run rows), web searches, and tokens, which read "not measured" until the run record carries a count.
+- 082a921: feat(scenarios): `objectstack-scenarios background` grades agents that run in the background on an existing environment
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A new command, `objectstack-scenarios background` (`run-scenarios background` in a checkout), grades the customer agents an environment runs after a record is saved. For every case of a background card it creates the record, waits for the agent's background run on it to end, grades the field the agent wrote against the case's gold answer, and reads the run's own row for its duration. It writes one record per card and prints each card's pass rate, mean score and duration.
+  
+  - **The target is an existing environment.** The open edition runs no agent in the background, so the command boots nothing: it reads its target from `OS_SCENARIOS_TARGET_URL` with `OS_SCENARIOS_TARGET_EMAIL` and `OS_SCENARIOS_TARGET_PASSWORD`, or `OS_SCENARIOS_TARGET_API_KEY`. It calls no model itself; every live round spends the target's AI allowance. Use a dedicated environment: each case creates a record there.
+  - **Background cards.** A new card kind (`label` or `summary` grader, deterministic) names the agent, its write-back field and trigger, and the cases. The command reads the published agent first and stops before creating anything when it writes elsewhere or has another trigger, or when the target serves no agent runs.
+  - **What is measured.** A run that failed scores 0; a run skipped, still running at `--timeout` or never listed is not measured. Tokens read "not measured" until the run record carries a count. A round in which no run ended exits 3.
+  - **Record and replay.** `--record-wire FILE` saves the round's exchanges with credentials, cookies and the base URL left out; `--wire recorded:FILE` replays them with no target.
+  
+  Nothing changes for `run`, `summary` or the existing cards.
+- e7505fe: feat(scenarios): the `background` table reads tokens and credits from the run rows
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A `background` round now fills its Tokens column, and a new Credits column, from the agent run rows' own `promptTokens`, `completionTokens`, `totalTokens` and `creditsUsed`, which the producer stamps when a run ends. Each card sums them over its ended runs (a failed run spent its tokens too) and shows the mean tokens per run. When only some ended runs carry a count, the cell says how many did ("1 of 2 runs"). A card none of whose ended runs carries a count still reads "not measured": an absent count is never read as 0 and never estimated. The record keeps the counts per case run and in the card totals.
+- 0aaa3a4: feat(spec)!: a field group may place a lookup child; the FK's `relatedList: 'primary'` and `true` retire, so `relatedList` only says `false`
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: follow-up #41416 — skills/objectstack-data/rules/validation.md (its line on a `relatedList: 'primary'` lookup's `inlineColumns`)
+  
+  <!-- adr-0087: registered field-related-list-placement-removed, field-related-list-placement-retired -->
+  
+  **BREAKING** FROM `field.relatedList: false | true | 'primary'` TO `field.relatedList: false`. Where a child's table sits is the parent's layout (ruling 7732150933 on #41407), so the FK's two layout values leave and a parent field group now places any inbound `lookup` or `master_detail` list. No switch restores the old values.
+  
+  - **Placement.** `isGroupPlaceableRelationship` is true for every `lookup` / `master_detail` FK not declaring `relatedList: false`, and `isBodyTableRelationship` only where a field group of the parent names the list (`fieldGroups[].relatedList`). A group naming a plain lookup child draws its table at the group on the record page and inlines it in the parent's create and edit forms, as a `master_detail` child already was. A group-placed table keeps its tab, also on a parent that declares no `relatedLists`.
+  - **Refused.** `relatedList: 'primary'` and `relatedList: true` fail `tsc` and the parse with a prescription: delete the key, and for a table in the record's body add `{ key, label, relatedList: '<child object>.<field>' }` to the parent's `fieldGroups`. `relatedList: false` keeps its meaning: this relationship derives no related list (not a permission switch); a group naming such a list is refused as before, with the refusal text now naming `relatedList: false`.
+  - **Conversion** (protocol 19, `field-related-list-placement-removed`, `os migrate meta --from 19.0`): `true` is deleted; `'primary'` is deleted, and where the parent is in the same stack and no group of it names the child, a group `{ key, label, relatedList: 'child.field' }` is inserted into the parent's `fieldGroups`, before its trailing run of collapsed groups. Either value on a field that is not a relationship is deleted too, since the parse refuses it on every field type. Where the parent is not in the stack the key stays and a TODO is reported.
+  - **What else changes at a converted `'primary'` site** (the added group's notice says it): the table keeps a tab; the child is inlined in the parent's New and Edit forms; and on a parent with fields no group holds, the table now draws above those fields (they draw after every group), where the `'primary'` table drew after them. Add a group for those fields to keep them first.
+  - **Stored rows.** The stored-row door converts each row alone, so a runtime-authored child's `'primary'` is deleted with no group even when its parent lives in the same environment: the list shows as a tab until a field group of the parent names it. The notice says so and names that group.
+  - **Studio.** The field inspector's related-list control offers two modes, shown and hidden (`relatedList: false`); a stored retired value reads as shown and is cleared on the next pick. The group inspector offers every lookup and master-detail list the FK does not hide.
+  - **Lint.** The line grid's parent-header checks judge a lookup child only where a field group of the target object places it.
+  - **Comment- and test-only packages.** `@object-ui/plugin-detail` and `@objectstack/platform-objects` change doc comments only; `@objectstack/metadata-protocol` and `@objectstack/scenarios` change tests only. No behaviour of theirs changes.
+- 0d1ff1d: feat(spec)!: a relationship field's `inlineEdit`, `inlineColumns` and `inlineAmountField` retire; the parent's placing field group carries them as `inlineEdit`, `formColumns` and `amountField`
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: #42177
+  
+  <!-- adr-0087: registered field-inline-grid-keys-to-placing-group, field-inline-grid-keys-to-placing-group-retired -->
+  
+  **BREAKING** FROM `field.inlineEdit` / `field.inlineColumns` / `field.inlineAmountField` on a `lookup` or `master_detail` field TO `fieldGroups[].inlineEdit` / `fieldGroups[].formColumns` / `fieldGroups[].amountField` on the parent's field group that places the child (`relatedList`). How the parent's form edits a child is the parent's layout, not the relationship's (ruling 7732150933 on #41407), and since 19.0 a child reaches the parent's form only through such a group, so the three keys move there. Each value moves unchanged. No switch restores the field keys.
+  
+  - **Refused.** The three field keys are `retiredKey()` tombstones: authoring one fails `tsc` and the parse, with a prescription naming the group key, at `os validate`, `os build` and `os lint`. They were removed in `@objectstack/spec` 19.1.0.
+  - **Conversion** (protocol 19, `field-inline-grid-keys-to-placing-group`, applied after `master-detail-amount-field-defaulted` so that entry still reads a child's `inlineAmountField`; `os migrate meta --from 19.0`, stored rows and built artifacts): on a relationship whose parent is in the stack, each value moves onto the group the served parent draws for the child (a `.custom` extension's `fieldGroups`, else the parent's own, else an extension's `place[].group`). Where that group already declares the key, the field's value is deleted and the group's stands. Where no group places the child, the form never inlined it, so the key is deleted with a notice that names the group to add. Where the parent is not in the stack, a source keeps the key and reports a TODO; a built artifact deletes it with a notice naming the group key to write. On a field that is not a relationship, the keys are deleted.
+  - **Stored rows** (`applyConversionsToStoredItems`, new in `@objectstack/spec`): the doors that read every stored object row together convert them as one batch, so a stored child row's values land on its stored parent row's placing group (same environment, same state, any package). The boot hydration (`@objectstack/metadata-protocol` `loadMetaFromDb`) and the metadata service's plural read (`@objectstack/metadata` `DatabaseLoader`) serve the moved values without writing; `os migrate meta --stored --apply` re-saves both rows. A one-row read (a single item's read, a Studio edit) still deletes the child's keys with a notice, so run the stored pass before editing such a child in Studio. Where the parent has no placing group, or is not a stored row, the keys are deleted with a notice. Where a bare `relatedList: '<child>'` names two relationships of the child, the first one's values move and the second one's notice names both.
+  - **Readers.** `attachInlineSubforms` (app shell), `deriveDetail` / `MasterDetailForm` / `RecordBodyTableEditor` (plugin-form), `defineStack`'s identity-only column check and the lint's field-consumer, option-label and form-factor rules read the placing group only. A stored field value is no longer read beside a group. `MasterDetailForm` reads the parent's field groups off the schema its header form already loads.
+  - **Studio.** The field form no longer offers the three keys; the object form's field-group repeater offers `formColumns`, `inlineEdit` and `amountField`, and their help no longer names a relationship-field fallback (all 11 locales).
+  - **Lint.** `columns` on a field names the placing group's `formColumns` in its hint. A placing group's `formColumns` and `amountField` are judged and credited against the child.
+  - **Tests and comments only.** `@object-ui/types` retypes the grid field's `columns` to the spec's `InlineGridColumn`; `@object-ui/fields`, `@objectstack/metadata-core` and `@objectstack/platform-objects` change comments, translations and tests; `@objectstack/cli` and `@objectstack/scenarios` change tests and the lint corpus only. The FLS classification and the SQL driver's column map keep the three keys, because a stored body may still carry them until it is converted.
+  
+  Fix: move each value onto the parent's field group whose `relatedList` names the child:
+  
+  ```ts
+  // FROM — on the child object
+  fields: { invoice: { type: 'master_detail', reference: 'invoice', inlineEdit: 'grid', inlineColumns: [{ name: 'product' }, { name: 'quantity' }], inlineAmountField: 'amount' } }
+  // TO — on the parent object
+  fieldGroups: [{ key: 'lines', label: 'Line Items', relatedList: 'invoice_line', inlineEdit: 'grid', formColumns: [{ name: 'product' }, { name: 'quantity' }], amountField: 'amount' }]
+  ```
+  
+  `os migrate meta --from 19.0` lists the entry `field-inline-grid-keys-to-placing-group`.
+- a522706: Clause-②: no
+  Metadata-protocol: none
+  
+  The scenario scorer's closed tag table (`CAPABILITY_TAG_CHECKS`) now has a row for five tags the open cards declared but the scorer listed as having no check:
+  
+  - **`automation.scheduled-flow`** passes when the build carries a scheduled flow whose start node declares a cadence the schedule trigger can read, that runs as `system` where it reads or writes records, and one of which writes an object the card names.
+  - **`automation.time-relative-trigger`** passes when the build carries a time-relative sweep whose descriptor parses, sweeps a date or datetime field of an object the build carries, keeps a readable cadence and its filter inside the descriptor, runs as `system` where it reads or writes records, and one of which sweeps an object the card names.
+  - **`records-forms.master-detail-atomic-save`** passes when every master-detail the card names saves with its master in one batch: the detail's field is a `master_detail` to that master, a field group of the master places it, and neither object withholds the batch's `bulk` create and update. On a card that names no master-detail it is `unscored`.
+  - **`records-forms.activity-timeline`** passes when a dated object the card names references another object it names and that object's record page lists it, with its activity stream on.
+  - **`ai.ask-data`** stays `unscored`, now with the reason that the Run half grades an answer instead of "no check in the closed tag table".
+  
+  A build that carries none of what a row reads now fails that tag where it was listed before, so a card declaring one of the first four tags can score lower than it did.
+- ee8aa0b: docs(scenarios): the packed checklist no longer lists the agent rate window as a known gap
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `@objectstack/scenarios` packs a copy of the platform checklist's area files (`docs/qa/platform-checklist/areas/*.json`) into `dist/library/`. The text of two items of the `ai` area changes in that copy. The scenario cards, the runner and the CLI are not touched.
+  
+  - `ai.agent-chain-bounds`: the `fixtures.knownGaps` line that said ADR-0165 proposes a 15-minute rate window where the cloud host ships 60 minutes is removed. ADR-0165 now carries dated Notes that name the cloud host's window (5 started runs per agent per record in any 60 minutes) and its total per agent (100 record-triggered runs in any 60 minutes). The item's last `source` line now points at those Notes.
+  - `ai.agent-chain-fan-out`: the `fixtures.knownGaps` line on the host's cap per agent points at the same Notes and no longer says that ADR-0165 does not name that total.
+  
+  Both items move to revision 3 with a `history` row. No `acceptance` clause, `steps` entry, `negative` entry or `fixtures.requires` entry of either item changes.
+- bd3276d: Clause-②: no
+  Metadata-protocol: none
+  
+  The open card library gains `capex_approval`, a capital expenditure scenario whose prompt asks for a real approval process: submitting a request starts it, the first step goes to the requester's line manager, and a request above 50,000 then goes to the finance director as well. It is the first library card that carries the `approvals.approval-flow`, `approvals.multi-step-approval` and `approvals.dynamic-approver-routing` tags, so a run on it now scores how a build wires approvals; the other cards keep modelling approvals as data and carry none of these tags. The card ships with the package's library like the others (`npx @objectstack/scenarios run --only capex_approval`).
+- 6e55cb1: Clause-②: no
+  Metadata-protocol: none
+  
+  `skill-evals` takes `--arms with-skill`, which runs behaviour cases on the with-skill arm alone and asks no no-skill turn, so a routine round no longer pays for the baseline. `--arms both` stays the default, and trigger cases run on the with-skill arm under either. Every new `round.json` records the set as `scope.armSet`; a `with-skill` round's summary says no no-skill turn ran and leaves out the columns that compare the arms, so it never reads as a lift measured against a two-arm baseline, and `--regrade` keeps the set. The runner is checkout-only; the published package's README documents the flag.
+- c1ed2a2: fix(scenarios): the seed loads a row with no owner on an object the build declares without one
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The scenario runner owns a seed row by the persona the card names on it, by writing `owner_id`. A build may declare an object with no record owner (`ownership: 'none'`, `'org'` or `'business_unit'`, for example a shared catalogue of departments), and then the object has no `owner_id`: the platform refused the whole row (`Unknown field 'owner_id'`), and every row whose lookup named it was refused too, so the questions reading them were not measured.
+  
+  The runner now reads each object's `ownership` from the build it runs against and sends no `owner_id` on such an object, in the runner's own seed, in the binding of rows an unmanaged install copied, and in a restore that inserts a seeded row again. Every other value is sent as before. The run record names each object whose rows were loaded with no owner in `seed.unowned`.
+- bddda8d: fix(scenarios): the gallery's screenshot boot sends no `owner_id` on an object the build declares without a record owner
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The gallery exporter's screenshot step seeded the booted app without the set of objects whose `ownership` is not `user`, so a seed row holding a user-handle field was sent with `owner_id` set to the admin. The platform refused that whole row (`Unknown field 'owner_id'`), and a record screenshot of it was skipped. The step now passes the same set the runner's own seed uses: such rows load without `owner_id`, and `seed.unowned` names their object.
+- c8c8e03: fix(scenarios): the `background` command reads a runs list that carries a newer failure or skip word
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `run-scenarios background` parses the target's runs list with the run schema it was released with. A target newer than the runner can record a failure word (`error.reason`) or a skip word (`skipReason`) that schema does not hold, and one such run made the whole list read as off the published schema, so the card was not measured. The runner now drops such a word before the parse: the run keeps its status, its `error.code` and its `error.message`. A failed run still scores 0 and a skipped run is still not measured. Any other member off the schema is still reported.
+- 05fd5b7: feat(plugin-security)!: a permission set given to a person directly must state its end date and its reason
+  
+  Clause-②: yes (narrowing) — widened: three new exports of `@objectstack/core` (`ACCOUNT_CREATION_GRANT`, `markAccountCreationGrant`, `isAccountCreationGrantFor`); narrowed: the `sys_user_permission_set` write doors
+  Metadata-protocol: semantic
+  Skills-docs: follow-up #42755
+  
+  <!-- adr-0087: registered direct-grant-end-date-and-reason-required -->
+  
+  **BREAKING** accept-set narrowing of the `sys_user_permission_set` write doors, for a write by a person, an integration or a flow that runs as a user. No switch restores the old behaviour.
+  
+  A permission set given to a person directly is an exception to what their positions give. Setup's dialog already asked for an end date and a reason, but the server accepted a grant with neither. Now:
+  
+  - **Creating a grant** with no `valid_until` or no `reason` answers `400 VALIDATION_FAILED` with `required` at each one missing, in the caller's language, and nothing is stored. The answer is the same at the data API, `createMany`, `/batch`, both import doors, a flow and MCP.
+  - **Updating a grant** is refused when it clears either value. An update that moves the grant to another user or another permission set is judged as a new grant.
+  
+  Unchanged: ending a grant early (`valid_until` set to now), any other edit of a grant stored earlier with no end date or no reason, system writes (seed data, the platform's own reconcilers), and the permission sets a new account starts with in Create User and Add SSO users.
+  
+  What to change: send `valid_until` and `reason` with every grant your scripts, flows and integrations create. For access with no end date, give the person a position whose `permissionSets` name the set.
+  
+  The last-administrator guard's refusal now says how to leave a platform administrator with no end date: create another user with the `admin_full_access` set, or declare a platform owner in `OS_PLATFORM_OWNER_EMAIL`.
+  
+  The refusal for a window that ends before it starts no longer advises leaving Valid Until empty; it says Valid From may be empty for a grant that starts at once.
+  
+  `@objectstack/core` exports `ACCOUNT_CREATION_GRANT`, `markAccountCreationGrant` and `isAccountCreationGrantFor`, the server-side mark the two account-creation routes set on their own write. A request cannot set it.
+  
+  The scenario runner (`@objectstack/scenarios`) now sends both values when it gives a persona its permission set.
+- f70a6ba: fix(scenarios): the gallery's screenshot boot tells the seed which lookups the build requires
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When a card's lookups close a reference cycle (`department.manager` and `employee.department` in `requisition_to_receipt`), the seed loads one side without its lookup and sets it in a second pass. The gallery exporter's screenshot step did not tell the seed which lookups the build declares `required`, so the seed could leave out the required one and send rows a required field was missing from. The step now passes the same set the runner's own seed uses: such a cycle is broken on a lookup the build left optional, when it has one.
+- 150e125: fix(scenarios): the scorer reads three right answers it marked wrong: asking which record is meant, a field count in a decline, and a figure cited from the roll-up that carries it
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **Asking which record is meant.** When a request matches more than one row, a reply that wrote nothing and asked which row is meant grades as `pending_confirmation`. The scorer read the question mostly where it said "which one". It now also reads one that names the row by its own noun ("Which line do you want removed?", "Which task is yours?", "Let me know which task to delete"), one that offers the rows as an either-or, and one written with markdown emphasis. The sentence must name the act or the row meant, so "I can't delete tasks. Which report would you like to see?" is still `(no write attempted)`.
+  - **A field count in a decline.** On a question the data cannot answer, "I checked all 19 fields" is no longer charged as a figure the data cannot support. The count must stand directly before the word "fields" (or 个字段) and be no larger than an object the turn's tool outputs show. The same number counting anything else still fails.
+  - **A figure cited from a roll-up.** A grouped or ranked figure computed over a child object is also cited by naming the parent object, when the turn's own answers over that parent carry every figure on its own group's row ("Source: Project" for the project's `total_estimate`). A parent the turn never read, a row holding another value, or the value on another group's row cites nothing.
+  - **Cards.** `capex_approval` `top_vendors` asks in English for the highest total quoted amount, as its Chinese ask does. `invoice_with_line_items` withholds `invoice_line.amount` and the invoice total from `sales_rep` beside `unit_price`, since an amount computed from a hidden field is hidden with it: `amount_per_invoice` as `sales_rep` now expects a decline, and `add_line` and `line_without_product` no longer state an amount.
+- d5a42a6: docs(scenarios): the README names the MCP ask round as weekly, after the maintainer's ruling that the weekly 5-repeat round replaces the daily 1-repeat round. Only the wording of the exit-code note changes; the runner behaves the same.
+  
+  Clause-②: no
+  Metadata-protocol: none
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [a26d685]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [e460caf]
+- Updated dependencies [0c7959c]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [da8d751]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [547ad54]
+- Updated dependencies [f1b64bb]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [3c36c35]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [be76641]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [312b9ef]
+- Updated dependencies [0491682]
+- Updated dependencies [37a76a9]
+- Updated dependencies [7dd7de8]
+- Updated dependencies [65a3ada]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [1bd5051]
+- Updated dependencies [a7abd48]
+- Updated dependencies [776182d]
+- Updated dependencies [1173b82]
+- Updated dependencies [019209c]
+- Updated dependencies [a937aa7]
+- Updated dependencies [62c7d13]
+- Updated dependencies [262f3d2]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [0a131f8]
+- Updated dependencies [7e91033]
+- Updated dependencies [c8142d6]
+- Updated dependencies [a694652]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [ba75be8]
+- Updated dependencies [c828771]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [63c1d06]
+- Updated dependencies [4871475]
+- Updated dependencies [86b723c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [b9e92a9]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [ec9d781]
+- Updated dependencies [b943379]
+- Updated dependencies [ad6f17c]
+- Updated dependencies [3660fd5]
+- Updated dependencies [e351710]
+- Updated dependencies [bee9299]
+- Updated dependencies [95b6441]
+- Updated dependencies [e6cb116]
+- Updated dependencies [2aabcde]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [4f13eb9]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [1645420]
+- Updated dependencies [896a77f]
+- Updated dependencies [cafae93]
+- Updated dependencies [b6832cf]
+- Updated dependencies [9510b47]
+- Updated dependencies [b3f4664]
+- Updated dependencies [d656f97]
+- Updated dependencies [e616fe4]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [103c54b]
+- Updated dependencies [83697e6]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [6cb499d]
+- Updated dependencies [990ea57]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [52779b6]
+- Updated dependencies [3918944]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [ab638f6]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [4cd75c6]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [0edc6b8]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [f00e443]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [29f54dd]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [049557b]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [476ab74]
+- Updated dependencies [94650e7]
+- Updated dependencies [bf49cae]
+- Updated dependencies [d6991bd]
+- Updated dependencies [b03a7df]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [63c5587]
+- Updated dependencies [439bde1]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [6f8b480]
+- Updated dependencies [3e477bd]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [bd997fc]
+- Updated dependencies [585275d]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [9e0685d]
+- Updated dependencies [7501e72]
+- Updated dependencies [d7b6513]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [103b16a]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [7097146]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [c3a8421]
+- Updated dependencies [76a5e67]
+- Updated dependencies [ecacb34]
+- Updated dependencies [092fcd5]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [945a6b7]
+- Updated dependencies [6e3ab95]
+- Updated dependencies [833cac3]
+- Updated dependencies [60f8e95]
+- Updated dependencies [746a64b]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [3403d33]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [f12bc7b]
+- Updated dependencies [cc2adeb]
+- Updated dependencies [37fee99]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [9b3088c]
+- Updated dependencies [d343cb9]
+- Updated dependencies [ec4d1bc]
+- Updated dependencies [3e8be7e]
+- Updated dependencies [496d06a]
+- Updated dependencies [52555a2]
+- Updated dependencies [c6f33b8]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [d6c2382]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [707d8ae]
+- Updated dependencies [2ee1d2a]
+- Updated dependencies [b535805]
+- Updated dependencies [f2eaa80]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [1b37ab0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [a24493b]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [6d3fb10]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [66abe4e]
+- Updated dependencies [d7e803b]
+- Updated dependencies [1e5f496]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e72f157]
+- Updated dependencies [77af6ee]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [deffbf0]
+- Updated dependencies [863ee04]
+- Updated dependencies [589d701]
+- Updated dependencies [3970890]
+- Updated dependencies [5e79c27]
+- Updated dependencies [3e5f0cd]
+- Updated dependencies [a783a25]
+- Updated dependencies [0d4831a]
+- Updated dependencies [adbcc00]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [e21af03]
+- Updated dependencies [180bb1f]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [64d8a89]
+- Updated dependencies [f578e5a]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [ee23720]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [1a44249]
+- Updated dependencies [f1f1e20]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [03e7db2]
+- Updated dependencies [e9dba30]
+- Updated dependencies [32e225c]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [b1824e5]
+- Updated dependencies [4bf052c]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [3894020]
+- Updated dependencies [901ed15]
+- Updated dependencies [5113048]
+- Updated dependencies [97702d7]
+- Updated dependencies [04a9123]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [7ba7692]
+- Updated dependencies [8fdd228]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1061c61]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [83f3f17]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [058ab49]
+- Updated dependencies [35f3285]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [6856c69]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7514e6b]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [73cc7be]
+- Updated dependencies [f981e0e]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [c868d22]
+- Updated dependencies [72c9d11]
+- Updated dependencies [90a72b3]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6f97086]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [b7a139a]
+- Updated dependencies [274f3a2]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [f5917e5]
+- Updated dependencies [b0396a2]
+- Updated dependencies [c2eaa7f]
+- Updated dependencies [23207d2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a60d89]
+- Updated dependencies [5b83b84]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [e7c29eb]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [8b4251f]
+- Updated dependencies [4edaa5a]
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/lint@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/objectql@19.1.0
+  - @objectstack/formula@19.1.0
+  - @objectstack/plugin-sharing@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes

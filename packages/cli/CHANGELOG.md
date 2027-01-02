@@ -1,5 +1,1760 @@
 # @objectstack/cli
 
+## 19.1.0
+
+### Minor Changes
+
+- b2ba440: feat(packages)!: a package author's package can no longer declare a platform namespace, `scope: 'system'` or a `com.objectstack.` id
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered package-platform-reserved-markers-refused -->
+  
+  **BREAKING** accept-set narrowing of the package install and publish doors. Three manifest values mark a package as the platform's own: a namespace `ManifestSchema.namespace` reserves (`base`, `system`, `sys`), `scope: 'system'`, and an id under `com.objectstack.`. The platform's packages load with the runtime and never come through an install or publish door, but those doors accepted an author's package that carried one, and readers then took it for the platform's (the kernel's permission-set holders, actions kept in scope in every app).
+  
+  Each door now refuses such a package, naming every marker it carries, and installs or publishes nothing:
+  
+  - `POST /api/v1/packages` answers `400 INVALID_REQUEST` with the markers in `details.marker` / `details.markers`, judged on the namespace the package ends up holding (a `scope: 'system'` manifest was already refused there by the install manifest's own schema, `400 VALIDATION_ERROR`, before this check). The install primitive under it asks the same predicate, on the namespace the package ends up holding, so every caller of it does too;
+  - `POST /api/v1/packages/:id/duplicate`, for the copy's `targetPackageId` and `targetNamespace`, answers `400 INVALID_REQUEST` naming the marker in its message, before anything is copied;
+  - the unmanaged import, for its `targetPackageId`, is refused by the same install primitive before its base is written;
+  - the local marketplace install, for the package and every package it bundles, answers `400 INVALID_REQUEST` with the markers in `details` (`502` when the marketplace's own snapshot carries the marker);
+  - `POST /api/v1/packages/publish` answers `400 INVALID_REQUEST` with the markers in `details`, before the package service is asked;
+  - `os package publish` and `os plugin publish` print the same message and exit 1, before anything is uploaded.
+  
+  A platform app's paired customization package (`com.objectstack.workbench.custom`) is exempt at the install doors: the ensure door derives its id from the base, and it is how an administrator's customization of that app moves between environments. The exemption is read from the door's registry and holds only when the base is under `com.objectstack.` itself, installed, not authored, and not a kernel package (scope `system` or `cloud`); `com.objectstack.custom` is never exempt, and the publish doors and `os doctor`, which hold no registry, exempt nothing. The pair's namespace and scope are still judged. ADR-0146 D3 also fixes the organization customization package's id, `com.objectstack.organization-customization`; it is refused until its own ensure door (#40333) admits it. A kernel base's pair an earlier version's ensure door created stays installed and served, and the boot does not report it.
+  
+  A package that was installed before this change keeps loading; `os doctor` reports it under `Installed packages` with its markers and the remedy, and the boot logs one warning for each `sys_packages` row that carries a marker. The `os init --template plugin` scaffold now writes `com.example.plugin-<name>` instead of a `com.objectstack.` id, and the REST and client SDK docs use an author's id in their install examples.
+  
+  `@objectstack/metadata-core` exports `platformReservedMarkerRefusal(manifest, { packageId?, action?, installed? })`, the one predicate the doors, doctor and the boot hydration share, and `@objectstack/metadata-protocol` re-exports it; `platformReservedMarkerError(refusal)` and `isPlatformReservedMarkerError(err)` are its thrown carrier, which an HTTP door recognises to answer the markers in `details`. Fix: `namespace: 'sys'` (or `base`, `system`) → a namespace of your own; `scope: 'system'` → `scope: 'project'`; `id: 'com.objectstack.helpdesk'` → an id under your own reverse domain (`com.acme.helpdesk`). Rebuild the package and install or publish it again. `os migrate meta --from 18` lists the entry `package-platform-reserved-markers-refused`.
+- 473dc1c: Clause-②: yes
+  Metadata-protocol: added
+  
+  A translation bundle can now translate a shared picklist's description: `picklists.NAME.description`, beside `label` and `options`. Before, the picklist node accepted only `label` and `options`, so a bundle carrying `description` was refused and the list's description stayed in the package's source language for every reader.
+  
+  - `@objectstack/spec`: the bundle schema accepts `picklists.NAME.description` (a string). `translatePicklist` applies it to the served picklist the way it applies `label`, along the locale chain, and a locale without it keeps the source description.
+  - `@objectstack/lint`: the translation walk records `picklists.NAME.description`, seeded from the list's authored `description`, so `os i18n extract` scaffolds it, `os i18n check` counts it, and Studio's translation table lists it. A list with no description scaffolds no row.
+  - `@object-ui/i18n`: `useObjectLabel()` gains `picklistDescription(picklistName, fallback)`, which reads `picklists.NAME.description` across the language chain and every app namespace.
+  - `@object-ui/app-shell`: Studio's picklist page draws the reader's translated description beside the source description, as it does for the label. Nothing is drawn where the bundle has no translation or it equals the source.
+- 3403d33: fix(metadata-protocol,runtime,cloud-connection,lint,cli)!: a seed record whose key a package earlier in the environment's load order writes with a value that never settles is refused, naming both packages, and the earlier package's value stays
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: not-required (already-registered seed-key-repeated-record-refused) same rule id and same refusal family; the entry's text still describes two records of one dataset and does not yet cover two datasets of one object or two packages; the amended entry is owed on #42063 -->
+  
+  Two packages whose `upsert` or `update` seed datasets of one object named a record with the same key, and set a column both name to different values, never settled: every boot, install, upgrade and new organization wrote the row once with each package's value, and nothing said so. Inside one package that shape was refused already (#41986); between two packages it is refused now.
+  
+  - **Which value stays: the load order.** The package that stands earlier in the running environment's load order keeps its value; the later package's record is refused before anything of it is written. The load order is the shared seed list: the configured apps in their configured order, then the installed packages in the order they were installed (an upgrade keeps its place; after an uninstall a package arrives last again until the next restart). After a restart the installed packages are registered in the order the boot registers them, and a configuration reorder changes the configured order, so **the kept value follows the load order and can change once after a restart or a configuration reorder** that puts the two packages the other way round: the row is written once with the other package's value, and stays.
+  - **Every door.** A boot seeds one app per load, an install one package, a publish one package's seed items; each of those loads is now handed the seed datasets of the packages ahead of it, so the boot of the second app onward, the hot-reload seeder, the install, upgrade and reseed of `install-local`, and draft publish (which names the seeds' package from the drafts' binding) all refuse the clash. The per-organization replay loads every package in one load and refuses it in list order. Not yet: the package-apply door (`applyPublishedSeeds` in `@objectstack/runtime`'s packages domain) still writes such a record; it is #42142. The install preview (`dryRun`, answered from the upgrade plan) and `SeedLoaderService.validate` are handed no packages ahead, so they do not report the clash; the real install does.
+  - **The refusal names both packages:** the later package, its dataset's position in the load and its mode, the earlier package and its record, the key, and every column the two set differently, with this load's value only: the other package's values are not printed. A dataset with no package stamped on it is named as such.
+  - **Masked columns** (`secret`, `password`): a later package's record that sets a masked column on a key an earlier package's record also sets is refused without comparing the two values, and the column is named alone, never with a value, in the message or the error's `attemptedValue`. Inside one package a masked column is still not compared, as before.
+  - **Author time.** `seed-record-key-repeated` judges two package bodies of one composed stack once, in the union run, in the load order (a package after the packages it depends on, then `packages[]` order), naming both packages; each package's own run still judges only that package. `os validate`, `os build`, `os verify` and `os lint` answer alike. A top-level dataset no package body carries is not judged against a body at author time; the load judges it.
+  - **What stays legal:** every shape that settles, as inside one package: records whose shared columns hold one stored value, columns the two do not share, any pair with an `ignore` side (HotCRM's sales-order pair is one), datasets whose `env` or `locale` lists never meet, and the columns the load does not compare (`id`, roll-ups, references, pointer columns, create-only columns, expressions).
+  
+  Known limits, left as they are: a record of a package ahead holds its key even where its own load refused it, found no row (`update`), or never seeded the organization being seeded, so such a later record is refused where the per-organization replay would load it; and in development, when two configured apps' hot-reload seeders both see a reloaded object as new, the earlier app's seeder can write the later app's value once until the next boot writes the earlier value back.
+  
+  Stored rows are not rewritten by this change: a row two packages wrote in turn keeps the value the last load gave it until the next load writes the earlier package's value once.
+  
+  Fix: one of the two packages stops setting the column on that record, sets the same value (not for a masked column), or makes its dataset `ignore`.
+- 7f47c10: feat(print): every served boot composes the print service, so a print button reaches its door on the official image
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  `print` is a new platform capability token, on the always-on slate. `os start`, `os dev` and `os serve` now compose `PrintServicePlugin` (`@objectstack/service-print`) for every app, without the app asking; `--preset minimal` composes none. `@objectstack/cli` and `@objectstack/verify` depend on the package, so the official image carries the provider. That brings `playwright-core`, the driver library only: no browser is installed, downloaded or detected anywhere. With no engine configured the library is never loaded; with one configured, the boot probes the engine, so the library loads at start.
+  
+  - **No engine configured.** The print door is mounted on every boot, so a print answers `503 SERVICE_UNAVAILABLE` instead of the transport's `404 Not found`. The console reads that answer and opens the record's print page for the browser's own print. The `503` sentence for a deployment where no engine was ever configured is new (`print_engine_unconfigured`): "Records cannot be printed to a file: printing is not set up on this deployment. Ask an administrator to set it up." (zh-CN: 「无法将记录打印为文件：此部署尚未设置打印，请联系管理员设置。」). An engine that is set up and not ready keeps the existing sentence. The code and status are the same for both.
+  - **Boot line.** With no engine configured, `PrintServicePlugin` now logs its remedy once at `info`, not `warn`: every deployment that does not print would otherwise warn on every start. A misconfigured or unreachable engine still warns.
+  - **An app that lists the plugin itself.** It keeps that one instance, with its options; the boot composes no second. Nothing to change in such an app, and it may drop the entry.
+  - **Printing to a PDF** still needs the operator's own engine: `OS_PRINT_CHROMIUM_PATH` (a Chromium in the operator's image) or `OS_PRINT_BROWSER_ENDPOINT` (a browser service they run), with `OS_PRINT_CONSOLE_URL`.
+  - **Skills.** `objectstack-platform`'s `requires:` table lists `print` (always-on, `@objectstack/service-print`) with its engine variables and the browser-print fallback, and `objectstack-project`'s generated platform catalog carries the token.
+- deffbf0: feat(cli,spec): `os migrate meta --from 19.0` lists each line grid that loses its total
+  
+  Clause-②: no
+  Metadata-protocol: semantic
+  
+  From 19.1 a line grid is totalled only where the metadata names the column, so an app that relied on the column 19.0 guessed loses the total under its lines, and the Subtotal / Tax / Total block on a parent with a `tax_rate` field. Nothing refused that metadata, so `os validate` and `os build` stayed green and the upgrade said nothing.
+  
+  `os migrate meta --from 19.0` now lists each such grid: the parent's form and field group (or the page's master-detail entry), the child object, the path to edit, and the column 19.0 summed there. The choice is yours on each one: write that `amountField` to keep the total, name another numeric column, or leave it out for no total. The command writes no total for you, because 19.0's guess could sum a column of quantities. With `--json` the grids are under `lostGridTotals`, present only when there is one.
+  
+  The protocol-19 upgrade notes carry the change as `inline-grid-total-only-where-declared`, and the list is printed on every run that reaches it. A JSX page's `subforms` entry is not listed; the note names it.
+- a783a25: feat(cli, cloud-connection)!: an object extension that would stop people from signing up is refused at `os validate`, `os build` and install
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  
+  <!-- adr-0087: registered object-extension-stops-sign-up-refused -->
+  
+  **BREAKING** accept-set narrowing of `os validate`, `os build` and the package install door (`POST /api/v1/marketplace/install-local`), for `objectExtensions` of the objects the sign-in library writes (`managedBy: 'better-auth'`: `sys_user`, `sys_account`, `sys_session`, `sys_member` and the rest). The library writes its own columns only. An app whose added field or index those writes cannot satisfy validated, installed and booted clean, and then nobody could sign up or be created. It is now refused, with the field or index, what it stops and the fix. The install door answers `422 VALIDATION_ERROR`, every finding in `details.refusals`, and writes nothing.
+  
+  Refused, with what to write instead:
+  
+  - `required: true` with no default, an empty default or `defaultValue: 'current_user'` → add a default that is not empty, or drop the setting;
+  - `storage.notNull: true` with no default or `defaultValue: 'current_user'` → add a default, or drop the setting;
+  - `requiredWhen` that is true for a new person, with no default → add a default, or change the condition;
+  - a default the field's own rules refuse, such as one below `min` → a default inside the bounds;
+  - `unique: true` with a fixed default, or a unique index whose fields hold the same value for every new person → drop the default, or add a field that differs per person, such as `email`;
+  - one of the object's own fields declared again with more than its display properties changed, such as a longer `maxLength` on `name`. This one is refused whether or not it stops a sign-up, and `os validate` and `os build` now say it before install does → change the display properties in `fieldPatches`, or add a field under a new name.
+  
+  **An app that works today can be refused.** If a `beforeInsert` hook that your code registers (`onEnable`, a plugin) fills the field, people sign up today, but no declaration shows that hook, so these doors refuse the field. Change one line: give the field a default. The hook still overwrites it.
+  
+  ```ts
+  // before
+  employee_code: { type: 'text', label: 'Employee code', required: true }
+  // after
+  employee_code: { type: 'text', label: 'Employee code', required: true, defaultValue: 'unset' }
+  ```
+  
+  A warning, not a refusal: the same missing or empty value where the package itself declares a `beforeInsert` hook on that object, and a condition or default that only a running server can evaluate.
+  
+  Unchanged: what the server does at boot, an app that is already installed, and every extension of any other object. `@objectstack/metadata-protocol` exports the judge as `judgeExtensionSignUp`, with `extensionSignUpInstallMessage` and `SIGN_UP_ROWS`.
+- 63e4a8c: feat(spec)!: `server.trustProxy` names the trusted proxy networks; the bare `true` form is refused at boot, and a trusted range wider than `/8` (IPv4) or `/7` (IPv6) is refused
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: none — no skill under `skills/**` teaches `server.trustProxy`; `content/docs/deployment/production-readiness.mdx`, `content/docs/permissions/authentication.mdx`, `content/docs/ui/forms.mdx`, `content/docs/protocol/kernel/http-protocol.mdx` and `docs/HARDENING.md` drop the `true` form in this change and say it is refused at boot; all but `content/docs/ui/forms.mdx` also state the trusted-range floor.
+  Ruling-ref: maintainer decision of 2026-12-13 (04:36Z, the security seat's project thread), 「全按推荐,19.x 拒收」: `true` is refused within the 19 line, not at the next major; and maintainer decision of 2026-12-14 (06:27Z): a trusted range is no wider than `/8` for IPv4, under an IPv6 floor that keeps `fc00::/7`, `fe80::/10` and `::1` accepted (`/7` chosen).
+  
+  <!-- adr-0087: registered trust-proxy-true-refused, trust-proxy-range-floor -->
+  
+  **BREAKING** accept-set narrowing: `server.trustProxy` takes `false` (the default) or the trusted-network form `{ networks, header }`. The bare `true` is refused. No switch restores it.
+  
+  **This reverses a published timing.** 19.0.0's notes said `true` would be refused at boot "from the next major". By the maintainer's decision it is refused in this 19 minor instead, so a `^19` range meets the refusal on a routine update.
+  
+  - **Where it is refused.** `os validate` and `defineStack` refuse `server.trustProxy: true` at the key, with a sentence naming the trusted-network form. At boot, `readTrustProxy` (`@objectstack/plugin-auth/client-address`) refuses it, so a host handing `true` to `AuthPlugin`'s `trustProxy` option, to `createDispatcherPlugin`'s `rateLimit.trustProxy` or to `createHonoApp`'s `rateLimit.trustProxy`, does not start. `objectstack serve` no longer registers the dispatcher inside a catch, so the refusal fails the boot there too, where the server previously started with no dispatcher.
+  - **FROM → TO.** FROM: `server: { trustProxy: true }`. TO: `server: { trustProxy: { networks: ['10.20.0.0/28'] } }`, listing the addresses or CIDR ranges of the reverse proxies the deployment runs (add `header: 'x-real-ip'` when they set that header instead of `X-Forwarded-For`). A deployment with no reverse proxy deletes the key.
+  - **Types and exports.** `ClientAddressTrust` is `false | TrustedProxyNetworks`. `LEGACY_TRUST_PROXY_WARNING` is removed from `@objectstack/plugin-auth/client-address`, with the `warn` option of `resolveClientAddress` and of the runtime's `resolveRateLimitKey`: nothing is left for them to say.
+    - A `true` handed directly to `resolveClientAddress` or `resolveRateLimitKey`, without `readTrustProxy`, is not refused: it is read as believing no forwarded header, the connection's own peer address.
+  - **A trusted range is no wider than the floor.** This narrows 19.0.0's trusted-network form, which accepted any prefix length (1–32 for IPv4, 1–128 for IPv6). In that form, a range wider than `/8` (IPv4) or `/7` (IPv6) is refused, by `os validate` and `defineStack` at the entry and by `readTrustProxy` at boot; an IPv4-mapped IPv6 range (`::ffff:10.0.0.0/8`) takes the IPv4 rule, and a mapped range with a prefix length past 32 is refused as naming no range. A bare address, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10` and `::1` are accepted. FROM: a wider range. TO: the proxies' own addresses or the ranges they sit in, each within the floor. `os migrate meta --from 19.0` lists the entry `trust-proxy-range-floor`; there is no mechanical rewrite.
+  - **Unchanged.** `false`, an absent key and every trusted-network form within the floor read as before.
+  - **`@objectstack/hono` runtime support, stated.** Its README and package description say what is tested: Node is supported; Bun and Deno are untested; Cloudflare Workers and Vercel Edge are not supported by this package. The per-runtime `transportPeerAddress` table stays, as guidance for a host, not as a support statement. The statement changes no code.
+  - **Upgrading with an IP allow-list set.** Clear `allowed_ip_ranges` before upgrading a deployment that declares `true`, write the trusted-network form naming every proxy, check the address the server establishes (the client-address read of the auth settings), then set the allow-list again: a form that leaves out a proxy makes the allow-list judge that proxy's address.
+  
+  Fix: replace `trustProxy: true` with `trustProxy: { networks: [...] }` naming your proxies, or delete it. `os migrate meta --from N.m`, given the release the app is on (for example `--from 19.0`, or `--from 18` from the 18 line), lists the entry `trust-proxy-true-refused`; there is no mechanical rewrite, because only the operator knows the proxies' addresses.
+
+### Patch Changes
+
+- 49ebb32: fix(metadata): a residual picklist named only by a residual `objectExtensions` entry is no longer refused as unreferenced
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  In a composed stack (one with `packages[]`), a top-level picklist no package body declares is refused as `picklist-residual-unreferenced` (by `os validate` / `os build`) and as `INVALID_METADATA` (at boot) when no field the engine registers names it. The judgement now counts the fields of the stack's own top-level `objectExtensions` entries that no package body carries: the engine registers those under the stack's id, and one whose field names such a list is already skipped at boot with a warning naming the list, so the list is not silently dropped. The refusal's wording no longer says a top-level `objectExtensions` entry is unregistered; a top-level copy of an object a package body declares and a top-level `plugins[]` entry are still not registered, and a list only they name is still refused.
+- f18a1b8: feat(cli): `os migrate meta --from` takes the release an app is on
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `os migrate meta --from` now accepts `N.m` and `N.m.p` (for example `--from 18.2`) besides a bare major. Given a release, the run also replays the notes and rewrites of major N first shipped after that release, then every later major as before. Before, the flag took only a major, so an app on 18.0 to 18.5 that ran `--from 18` never saw the notes and rewrites added in later 18.x releases.
+  
+  A bare `--from N` keeps its meaning: it reads as N's latest release, and step N is not replayed. When step N holds entries first shipped after N.0, the human run now prints one line counting them and naming the rerun: `--from N.MINOR`, or the release the manifest's `engines.protocol` floor names when it is above N.0.0 (`^18.2.0` gives `--from 18.2`, `^18.2.1` gives `--from 18.2.1`). Its `--json` payload is unchanged; a from-version run adds `fromVersion` (`"18.2.0"`). Any other spelling (`18.x`, `v18`, `^18`) is refused with exit 1 (`--json`: `error: "invalid_from"`) rather than read as its leading number.
+  
+  In `@objectstack/spec`, the `MigrationFromVersion` documentation no longer says `os migrate meta --from` takes a bare major only.
+- ca04ff3: feat(service-knowledge): the sync state shows each source's record-sync backlog while it drains
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A knowledge source's sync state now carries its backlog: the record syncs published for it and not yet settled (completed, or kept as a dead letter). An administrator can see how far a source's search is behind while its record-sync worker drains, per source, instead of only the queue's count for every source together.
+  
+  - `sys_knowledge_sync_state` has two new read-only fields, `sync_backlog` (Syncs Waiting) and `sync_backlog_since` (Waiting Counted Since). `sync_backlog` is empty when nothing waits, so Setup shows nothing for a source with no backlog.
+  - `index_status` adds `backlog: { count, since? }` to a source's entry while its count is not zero, and leaves the key out at zero. `KnowledgeService.syncStateOf` answers `backlog` too (`{ count: 0 }` where no durable sync state is wired).
+  - `os knowledge status` prints `syncs waiting: N published, not yet synced` under a source's failed syncs while any wait, and nothing otherwise.
+  
+  Each node counts the syncs it publishes and the ones its worker settles and writes the difference to the source's row at most every quarter second, as a compare-and-set on the count that never goes below zero. A reconcile of the source that completes and purges restarts the count at zero from its end without reading a queued message: the messages queued before it are not counted again when the worker reaches them.
+  
+  What is synced, and when, is unchanged. `KnowledgeSyncStateStore` gains two optional methods, `applyBacklog` and `resetBacklog`; a store without them keeps no backlog. `KnowledgeService.recordSyncFailure`'s `attempts` takes an optional `publishedAt`, the time the queue published the dead-lettered message, and `KnowledgeService.syncStateOf` answers the exported `KnowledgeSyncStateReading`.
+- 776182d: fix: area:build sweep — an interrupted `os skills` write is undone on the next run; count-named-lookup stays silent on a lookup named after its target; the console's last reads of the retired view `columnState` key go
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - `os skills install` / `update`: a run killed while it swaps skill directories (SIGKILL, power loss, Ctrl+C) no longer leaves a mix of versions that only `--force` repairs. The swap journals its renames before the first one, and the next write undoes an interrupted swap before it plans, restoring the moved-aside copies instead of deleting them; a plain `os skills update` then lands the new version whole.
+  - `field/count-named-lookup` (an advisory) no longer fires on a `lookup` / `master_detail` whose quantity word is also in the target object's name (`own_total` → object `own_total`).
+  - Console: the list renderer reads the reader's own column layout only, and `VIEW_OVERLAY_OWNED_KEYS` no longer lists `columnState`, which a stored view row has not carried since protocol 19. No behaviour change against a server on this protocol.
+- 262f3d2: fix(cli): `os migrate meta --write` says where each change is that it could not keep
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `--write` writes each change it can trace into your source files, then runs the migration again to check them. When that check did not agree with a change, or when the whole write was undone or refused, the change was handed back to you without its file and line, although the command knew both.
+  
+  - **Text output:** a change the check put back is listed with `at FILE:LINE`. When every file was restored, or nothing was written, the command now lists each place it planned to edit, with its file and line.
+  - **`--json`:** such an entry of `write.manual`, and `write.range` when the declared protocol range is left to you for the same reason, carries two new optional members, `file` and `line`. A change the command never found a place for carries neither, and no other member changes.
+  
+  The line is the one in the file as it was before the write.
+- cacbc0f: fix(runtime, cli): a boot refused for the protocol-19 switch writes nothing to the database, and prints `FORM_TYPE_SWITCH_REQUIRED`
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `os dev`, `os serve` and `os start` on 19 refuse a database that has not had `os migrate protocol --to 19 --apply`, and name that command. On a database the previous major left, they now refuse before they write anything to it.
+  
+  Before, the refusal came only after the boot had already changed the database. The schema sync created the tables 19 adds, a development boot reconciled indexes and column defaults away, and the legacy telemetry file beside a SQLite database was merged into it. The guard now reads the switch record at the engine's first moment, after the drivers connect and before the first schema sync, and refuses there. It refuses at that point when the organization-ownership act is done and the switch is not. A database that still owes the organization-ownership act still hears of that act first, as before. When a stack's `datasourceMapping` could still move the migration ledger to another store (a declared datasource, or a second driver), the guard judges after the sync, as it did before. The legacy telemetry merge, which runs before the kernel, now waits for the first boot after the switch. That boot prints one line naming the file.
+  
+  The printed refusal now starts with its code, `FORM_TYPE_SWITCH_REQUIRED`, on the line that names the command, as the upgrade guide says. The refusal is unchanged otherwise. No flag, variable or metadata changed. Nothing to migrate.
+- 35b28d6: feat(plugin-auth): private calendar subscription links for calendar views (iCal feed)
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A member can now subscribe to a calendar view from Apple Calendar, Google Calendar or Outlook through a private link (#39920). The link is a read-only iCal (`.ics`) feed of that one view, read with the link owner's access on every refresh.
+  
+  - **The doors** (`@objectstack/plugin-auth`). `POST /api/v1/calendar-feeds` makes the signed-in member's link for one calendar view (`{ object, view, recordUrlBase? }`; an interactive session only, never an API key) and answers the raw link once. `POST /api/v1/calendar-feeds/:id/reset` replaces the secret, so the old link stops working at once. `DELETE /api/v1/calendar-feeds/:id` deletes it (the own-row delete door). `GET /api/v1/calendar-feeds/:token/calendar.ics` is the feed a calendar app polls: no session and no key, the token is the credential. Only `sha256(token)` is stored.
+  - **What the feed holds.** The view's records from three months back to twelve months ahead (at most 1000), mapped by the view's existing calendar settings (`startDateField`, `endDateField`, `titleField`, `allDayField`). A date field gives an all-day event; a date-time is written in UTC so each calendar app shows it in its own time zone. Each event's id is the record's, so an edit updates the event instead of duplicating it, and its description links back to the record. The view's filter is applied as it is now, and rows and fields the owner cannot read are not in the feed.
+  - **When a link stops working.** Every read judges the link again, and every link that does not serve answers the same `404 RESOURCE_NOT_FOUND`: a deleted or reset link, an owner who is banned (a directory deactivation bans) or no longer a member of the link's organization, a view that is gone or no longer a calendar view, and an organization that switched calendar subscriptions off.
+  - **The organization switch** (`@objectstack/service-settings`). A new tenant-scoped settings namespace `calendar_feeds` with one key, `enabled`, default on, under Setup → Login & Security → Calendar subscriptions. Off, no link of the organization serves and none can be made; on again, the links that were not deleted serve again.
+  - **The links list** (`@objectstack/platform-objects`). A new system object `sys_calendar_feed`, owner-only, listed under Account → Security → Calendar Subscriptions with Reset Link and Delete Link actions. Create, reset and delete are row writes, so the audit trail records each. Members get read on their own rows only (`@objectstack/plugin-security`).
+  - **Hosted kernels** (`@objectstack/runtime`, `@objectstack/spec`). The dispatcher's new `/calendar-feeds` domain forwards the four doors to the request kernel's `calendar-feeds` slot (`ICalendarFeedDoorsService.handleCalendarFeedDoor`), the bridge the personal-view and task doors use; the membership gate skips the `.ics` read only. `OwnDoorShape.method` now also accepts `GET`.
+  - **A password reset ends the links.** Every reset that ends an account's API keys deletes its calendar links too, in every organization: the self-service reset (its notice, `auth.password_reset_notice`, counts them in the new `calendarLinkCount` variable, `@objectstack/plugin-email`), the administrator's forced reset with revocation on (`revoked.calendarLinks` on the response, `revokedCalendarLinks` on the ledger row) `os user set-password` (`calendarLinksDeleted`) and the retirement of a development-seed account outside development mode (`calendarLinks` on each retired account). A password change keeps them. A deleted SSO provider's suspension of a user it left with no sign-in method deletes them too: the owner restores the suspended API keys after signing in again, and makes new links, since a deleted link cannot be restored. A link made or reset on an impersonation session is written naming the administrator (`impersonatedBy`) beside the member.
+  - A calendar link counts as a standing grant for the one-step invitation acceptance (`calendar_feed`), as an API key does, and the organization-ownership census lists the new object (`@objectstack/cli`).
+  
+  Nothing an author writes changes: the mapping reuses the calendar view's existing settings.
+- 2f80456: feat(cli): `os g form NAME --notify` also writes the flow that tells the owner of each new submission
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `objectstack generate form NAME --object OBJECT --notify` writes, beside the form, a flow in `src/flows/NAME_notify.flow.ts` (added to that directory's `index.ts`, so the starter's config carries it under `flows`). The flow starts on `record-after-create` of the form's object and puts one inbox message in front of the record's owner, or, while the record has no owner, in front of the organization's owners (`role:owner`). A record its own creator owns tells nobody. So the first submission of a public form reaches someone before anyone has set up routing.
+  
+  The command writes no assignment rule and names no user: who owns a submission is each organization's choice, made in Setup > Assignment Rules, and the line printed after `os g form` now says so. Once a rule there picks an owner, that owner is told instead. The flow needs `requires: ['automation', 'triggers']`, as any `os g flow` does; a stack without them refuses it and the command writes nothing. `--notify` on any other type is refused. Without `--notify`, `os g form` writes what it wrote before. Nothing to migrate.
+- 20b5b67: feat(cli): `objectstack generate form NAME --object OBJECT` scaffolds a data-entry form bound to one object
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `objectstack generate form` (alias `os g form`) writes `src/forms/NAME.form.ts`, a `defineForm` item that creates a record of the bound object, and adds its export line to `src/forms/index.ts`. The object comes from `--object`, or is the stack's only object; the form's name is `OBJECT.NAME`, as the form schema requires. One section lists every field the object declares, in order: delete the ones the form should not collect. `sharing` is written out and off (`enabled: false`, `allowAnonymous: false`); set both to `true` to serve the form at its `publicLink` to anyone with the link. `objectstack init` now wires the `forms` barrel the way it wires every other generator directory, so a generated form reaches the stack with no edit to `objectstack.config.ts`.
+- d1e10d1: Clause-②: yes (widening)
+  Metadata-protocol: added
+  
+  The organization customization package (ADR-0146 D3) now takes only what it is for, and moves between environments through the doors every package uses.
+  
+  - **Its type gate.** The package takes positions and permission sets only. A save into it of any other type, as a draft or published, is refused `422 WRITABLE_PACKAGE_REQUIRED` with a sentence naming the type, the item and the two types it takes. So is the publish of such a draft, and a save that names no package but would extend another type's rows already bound to it. Studio, Setup, the CLI, MCP, the in-app AI and move-in all reach this one gate in the save door. Items of another type already in the package can still be deleted.
+  - **The types it takes are served.** Package rows (`GET /packages`, `GET /packages/:id`) carry an optional `admittedTypes` on a package that restricts its types: `['position', 'permission']` on the organization customization package, absent on every other row. A create offers a package for a type only where it admits it.
+  - **Its export installs.** `POST /api/v1/marketplace/install-local` (and `os package install`) now admits the package's export and writes its permission sets and positions, through the save door, into the target deployment's own organization customization package, created by its ensure door when absent. It is never registered as code. An item the target package holds that the body does not carry is kept, and a body carrying any other type is refused whole (`422`) before anything is written. A failed item answers failure with the save's own code, and the package is kept, never deleted. An unmanaged copy, a dry run and a multi-package artifact carrying the package are refused. The manifest judge accepts the export's own shape (no `type`, no `scope`), and refuses any other name, version, dependency or describing key. `os package install` prints the package its items went into.
+  - **The install primitive holds the manifest too.** `installPackage` refuses an admitted install over the installed package (`409`, a manifest edit) and any manifest but the one the ensure door writes (`400`), as `POST /api/v1/packages` already did. `@objectstack/metadata-core` exports `ORGANIZATION_CUSTOMIZATION_ENSURED_VERSION` and `organizationCustomizationTypeRefusalMessage`, and `organizationCustomizationManifestRefusal` takes `{ shape: 'export' }`.
+- 3660fd5: Clause-②: no
+  Metadata-protocol: none
+  
+  `POST /api/v1/meta/:type/:name/publish` and `GET /api/v1/meta/:type/:name/diff` now answer a type name such as `constructor`, `toString` or `__proto__` exactly as they answer any other unknown word: the publish answers `404 NO_DRAFT` instead of `503 SERVICE_UNAVAILABLE`, and the diff answers `200` with an empty diff instead of `500 INTERNAL_ERROR`. The metadata save, publish, delete, package and migration paths, the REST type normalizer, the database loader, the history snapshot, the upgrade impact report, `os lint` and the marketplace pair install now read the plural and singular type spelling maps by own key, and `getMetadataTypeRedactor` / `getMetadataTypeCarryForwardRetirement` read their built-in tables the same way. Nothing changes for a real type name or for any other word.
+- ee0a46b: docs(automation): comments name the module that now owns each member the engine split moved
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Comments and TSDoc in `service-automation`, the `cli` flow generator and `verify` still named `AutomationEngine` members that the engine state split moved off the class. Each now names the module that holds the member: `ExtensionsModule` (trigger binding and arming), `RunModule` (retry), `FlowCatalogModule` (registration checks), `EnablementModule` (the enablement gate and subflow re-judging) and `FlowSlotsModule` (slot readers). Documentation only; no behaviour changes.
+- d47659b: fix(cli): `os generate` names the module with `.js` in the barrel line it appends, and `os dev` declares the Console default-on with a working `--no-ui`
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `os generate <type> NAME` appends `export { … } from './NAME.TYPE.js';` to the directory's `index.ts`, the shape every line of the starter's barrels already carries (`export { Company } from './company.object.js'`). It wrote the line without the extension before, which compiled only under the starter's `moduleResolution: "bundler"`; a project on `NodeNext` (Node's own ESM resolution) got TS2835 on exactly the generated lines. Lines already in a barrel are not rewritten.
+  
+  `os dev --ui` is declared as `os serve` declares it: on by default, with `--no-ui` to turn it off, and `os dev --help` now says so. `os dev` already served the Console without the flag, so nothing changes for a project's `dev` script. What changes is that `os dev --no-ui`, refused before as a nonexistent flag, now starts the dev server without the Console. `--ui` is still accepted.
+- 8d0e61f: feat(cli): `os generate` and `os init` write their metadata under PascalCase names, exported by name, the way the starter's own files are
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  In a new project, the files `os generate` writes now look like the ones the project started with. `os generate object ticket` declares `export const Ticket` and adds `export { Ticket } from './ticket.object.js';` to `src/objects/index.ts`, next to the starter's `export { Company } …`. Every generator follows the same rule, the PascalCase of the name plus the kind: `TicketViews`, `ResolveTicketAction`, `TicketChangedFlow`, `TicketBoardDashboard`, `HelpdeskApp`, `TriageSkill`, `PriorityPicklist`, `TicketAgentPermissionSet`, `TicketStatsDataset`, `TicketIntakeForm`. A generated file has no default export any more, so `import { Ticket } from './objects'` is the one way to use it, as with the starter's files. `os init` and the Blank template write their starter object, list view and app the same way (`MyAppItem`, `MyAppItemViews`, `MainApp`).
+  
+  Files you generated before are not touched and keep working. Only a file generated from now on has the new shape: if your own code imported a generated file's default export, import its named export instead (`import Ticket from './ticket.object'` becomes `import { Ticket } from './ticket.object.js'`).
+  
+  `os generate view class` and other names that are reserved words were refused, because the index line would have bound a name no one can import. A PascalCase name is never a reserved word, so they now generate (`ClassViews`). `os generate object field` and `os generate object object_schema` are refused instead, because the object's name would clash with the `Field` or `ObjectSchema` it imports; pick another name, such as `field_def`.
+- f390025: fix(scaffold): a new project type-checks under NodeNext module resolution
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A project made by `npm create objectstack` (the Starter or `-t blank`) or by `objectstack init` (every template) now passes `tsc --noEmit` when you move its `tsconfig.json` to `"module": "NodeNext"` and `"moduleResolution": "NodeNext"`, the resolution plain Node ESM uses. It still passes under the `bundler` resolution the scaffolded `tsconfig.json` declares.
+  
+  Before, a fresh Starter failed with 19 errors under NodeNext, every one in a file the scaffolder wrote: `objectstack.config.ts` imported each `src/` directory as a directory (`./src/objects`), and the starter test imported without file extensions (`./objectstack.config`). NodeNext refuses both. `objectstack init` wrote the same shapes into its config, its starter test, its starter app and its barrels.
+  
+  Every relative import the two scaffolders write now names the file with a `.js` extension: `./src/objects/index.js`, `./objectstack.config.js`, `./main.app.js`, the shape the `src/` barrels already used. When `objectstack generate` reports that a new file is not wired into the config, the import line it prints to paste is in the same shape (`import * as views from './src/views/index.js';`).
+  
+  Existing projects are not changed. To make one type-check under NodeNext, add `/index.js` to each directory import in `objectstack.config.ts` and `.js` to each extensionless relative import. Both spellings keep working under `bundler`. Nothing to migrate.
+- 8d04790: fix(service-settings)!: the home currency recorded in the database decides what amounts are converted into, and a differing `OS_LOCALIZATION_CURRENCY` pin refuses the boot
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: none
+  
+  <!-- adr-0087: not-required (no-migration-prescription) no authorable key or accepted value changes and no stored row is rewritten; what narrows is the set of boots that go ahead, an environment variable with no metadata form the migration ledger could convert; the public additions are the optional SettingsServicePlugin option runPlatformMigrations and SettingsService.getCascade / registerRecordedValue -->
+  
+  **BREAKING** once a database has recorded its home currency, `localization.currency` answers that recorded value, above `OS_LOCALIZATION_CURRENCY` and the saved setting, and a boot whose `OS_LOCALIZATION_CURRENCY` pin differs from it is refused. Before, a changed pin silently relabelled every stored home amount. No setting restores the old behaviour.
+  
+  The home currency (`localization.currency`) is locked once an exchange rate or a home-currency amount uses it, but only a settings save met that lock. A change of `OS_LOCALIZATION_CURRENCY` between two restarts of the same database went through silently: every stored home amount and total kept its number under the new code, unconverted, and new amounts were converted with exchange rates stated against the old currency.
+  
+  Now the database decides:
+  
+  - **The record.** The first time an organization's home currency is used (its first exchange rate, or the first row of an object that declares a home amount), the currency in force then is recorded once, per organization; rows that belong to no organization are recorded for the deployment. A server boot that finds the currency used with nothing recorded records it then, and the boot log names it.
+  - **The record wins.** Every read of `localization.currency` answers the recorded currency where one exists: the conversion of a new amount when it is written, including writes made while the server is still starting and by one-shot CLI commands, the request localization, and the settings page. The settings answer is `locked`, with a `lockedReason` saying the amounts were converted into that currency and that `OS_LOCALIZATION_CURRENCY` and the saved setting no longer change it.
+  - **The boot comparison.** At boot, an `OS_LOCALIZATION_CURRENCY` pin is compared once with every record. A pin that differs stops the server before it serves, naming the organization, the recorded currency and the fix. Without a pin there is nothing to compare: the recorded currency applies.
+  - **The lift.** A record is dropped when the change that ends its use is made with nothing using the currency: the organization's last exchange rate deleted. Saving another currency in Settings does not drop it: while a record stands, that save is refused. The next use records the currency in force then.
+  - A fresh database, where nothing uses the currency, starts under any value, as before.
+  - A one-shot CLI command that starts the settings service refuses a differing pin the same way, and writes no record at boot. `os migrate plan`, `apply` and the other schema commands do not reach that check; their writes convert into the recorded currency.
+  - Known limits: a record written or dropped by another server process over the same database is seen here at the next boot; a database whose last package declaring a home amount was removed keeps its record; a host that replaced the built-in settings manifests, and so has no `localization.currency`, is not checked.
+  
+  Upgrading: on a database already in use, the first server boot after this release records the currency in force at that boot. A change made before that boot cannot be detected, and the amounts stay as they are.
+  
+  Migration: when `OS_LOCALIZATION_CURRENCY` does not match the home currency recorded in the database, the server exits at boot with a message naming the organization, the recorded currency and the pinned one. The one-line fix: set `OS_LOCALIZATION_CURRENCY` to the recorded currency (for example `OS_LOCALIZATION_CURRENCY=USD`), or remove it, and restart. Running in a different home currency needs a fresh database.
+- bb8e94a: fix(cli): `os generate object` names the translation keys the new object lacks in each declared locale, and the file to add them to
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  In a project that declares locales besides its source locale (a Starter made with zh-Hans and en, say), `os generate object ticket` now prints, after the permission-set note, the keys each of those locales lacks for the new object and where they go:
+  
+  ```text
+  ⚠ zh-Hans has no translation of acme_crm_ticket yet: its menu entry, list and form show the en labels there
+      Add these keys to `src/translations/zh-Hans.translation.ts`:
+        objects.acme_crm_ticket.label
+        objects.acme_crm_ticket.pluralLabel
+        objects.acme_crm_ticket.fields.name.label
+        objects.acme_crm_ticket._sections.details.label
+  ```
+  
+  The keys are read the way `os i18n check` reads the stack, so adding exactly these turns `i18n:check --strict` green for the object. Locales lacking the same keys share one note. A project that declares only its source locale gets no note. Nothing is written to a translation file: the generator still writes the source language only.
+- 4cbc7de: fix(cli): `os build` names a package built in Studio among what the artifact leaves behind, not only `.custom` customizations
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `os build` reads the local dev database after it writes the artifact and says which stored metadata the artifact does not carry. It used to count only the `<base>.custom` customization packages, so a package built from scratch in Studio (its "new package" or "new blank app" door), stored under an id of its own, was never mentioned, though a deployment of the artifact does not have it either.
+  
+  The notice now counts every package that holds stored items in the dev database and that the artifact does not register: the same set `os package export` writes. Each is named with its item count, beside the database file and the `os package export` command. A package `src/` registers is never named, and a project whose database holds no other package prints nothing new.
+- 16d12a6: feat(studio): on a deployment started from a code project, Studio says a package it creates lives in this database and leaves through `os package export`
+  
+  Clause-②: yes
+  Metadata-protocol: none
+  
+  A developer running `os dev` (or `os start` / `os serve`) in a project could create a package in Studio and build objects and apps in it with nothing saying where that work lives. It is stored in this deployment's database only: it is not in the project's `src/`, not in the `os build` artifact, and it reaches another deployment only through `os package export`. The developer found out when the deploy came up without it.
+  
+  Studio now says so in one persistent line, in two places: the New package dialog, and the header of a package's Overview page for a package created in Studio. A package that comes from the project's source, or from the marketplace, shows no line. On a hosted environment the package is the deliverable, and nothing is shown.
+  
+  The Console learns which deployment it is on from a new top-level field of `GET /api/v1/runtime/config`, `codeProject: boolean`. `RuntimeConfigPlugin` serves it from what the boot did, not from an option: the CLI's serve boot registers the `deployment.code-project` kernel service (`CODE_PROJECT_SERVICE`, exported from `@objectstack/cloud-connection` with `isCodeProjectDeployment`) when the project's `objectstack.config.ts` takes part in the boot and the boot is not the cloud distribution's host kernel. Every other boot, and every runtime older than this release, serves no `true`, and the Console then shows nothing. A host policy hook (`resolveFeatures`) cannot set it.
+  
+  The new sentence is the `preview.changes.packageEnvironment` key, in every shipped locale; the command is always the literal `os package export`. No metadata changed. Nothing to migrate.
+- f650233: fix(cli): `os g agent` no longer tells you agents are platform-internal
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `os g agent` stays retired, and its refusal now gives the reason that is true today. Since ADR-0164 a package may declare its own agent: a job that runs its `instructions` on one record and writes the answer to the field `writeBack` names. The refusal used to say that agents are platform-internal (ADR-0063 §2) and that an agent you author "never appears". It now says:
+  
+  - **Why the command is gone.** No scaffold is maintained for a package agent, so the command writes nothing.
+  - **What to write instead.** A `defineAgent` file by hand, listed under `agents` in your stack, with `name`, `label` and `instructions`.
+  - **What `os validate` refuses on it.** A platform name (`ask`, `build`, `data_chat`, `metadata_assistant`), `surface: 'build'`, `access` or `permissions`, and a `build`-surface skill your stack declares.
+  - **What a run needs.** The AI service. An edition without it answers 501.
+  - **Where skills fit.** The chat agents `ask` and `build` stay the platform's, and `os g skill <name>` is still how you extend chat.
+  
+  The comment at the top of the file `os g skill` writes drops the same "agents are platform-internal" sentence. The CLI reference, the AI overview and the opening of the AI agents page in the docs say the same as the command. In `@objectstack/skills`, the `objectstack-platform` operations reference now says on its `os generate` row that `agent` is retired and written by hand with `defineAgent`. The skill's eval for "scaffold an object, a flow and an AI agent" expects that answer; eval files are not shipped in the package.
+  
+  The command still exits 1 and still writes nothing. A script that greps its output for `ADR-0063` or `platform-internal` no longer matches.
+- 4d8be2c: docs(ai): texts that still said skills are the only third-party AI extension now teach the ADR-0164 rule
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Since ADR-0164 D1 a package may declare an agent of its own, within the authoring bounds (no platform agent name, no `surface: 'build'`, only `ask`-surface skills), for a job on one record rather than a chat. Several texts still taught ADR-0063 §2's older rule, that skills are the only thing a third party authors in the AI domain and agents are platform-only. They now say that skills stay the primary extension of the chat agents `ask` and `build`, and that a package may also declare its own agents:
+  
+  - **`os generate skill`**: the docblock of the generated `*.skill.ts` file.
+  - **`@objectstack/spec`**: the `SkillSchema` docblock.
+  - **`@objectstack/mcp` and `@objectstack/runtime`**: the comments on the skill-to-MCP-prompt projection.
+  - **Docs**: the AI Agents page heading "You extend the platform with skills, not agents" is now "…with skills, and with agents of your own" (links updated), and its passage on how agents are run no longer says to drive them from flows: a package's agent is run from the test panel on its page in Studio (ADR-0164 D4), and record triggers, picking an agent in chat and an AI step in a flow are not decided yet.
+  
+  Text only. Nothing an author can write, and nothing the platform does, changes.
+- 9d94551: docs(cli): the README's `os g agent` paragraph now teaches the ADR-0164 rule
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The CLI README still said `agent` is retired because agents are platform-internal. Since ADR-0164 a package may declare an agent of its own (a job run on one record, not a chat agent). The paragraph now says that `os g agent` stays retired because no scaffold is maintained for that shape, and points to a hand-written `defineAgent` file listed under `agents` in your stack, as the command itself says. Skills stay the primary way to extend the chat agents `ask` and `build`. The quick-start table and the AI docs index follow.
+  
+  Text only. Nothing an author can write, and nothing the platform does, changes.
+- 0d1ff1d: feat(spec)!: a relationship field's `inlineEdit`, `inlineColumns` and `inlineAmountField` retire; the parent's placing field group carries them as `inlineEdit`, `formColumns` and `amountField`
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: #42177
+  
+  <!-- adr-0087: registered field-inline-grid-keys-to-placing-group, field-inline-grid-keys-to-placing-group-retired -->
+  
+  **BREAKING** FROM `field.inlineEdit` / `field.inlineColumns` / `field.inlineAmountField` on a `lookup` or `master_detail` field TO `fieldGroups[].inlineEdit` / `fieldGroups[].formColumns` / `fieldGroups[].amountField` on the parent's field group that places the child (`relatedList`). How the parent's form edits a child is the parent's layout, not the relationship's (ruling 7732150933 on #41407), and since 19.0 a child reaches the parent's form only through such a group, so the three keys move there. Each value moves unchanged. No switch restores the field keys.
+  
+  - **Refused.** The three field keys are `retiredKey()` tombstones: authoring one fails `tsc` and the parse, with a prescription naming the group key, at `os validate`, `os build` and `os lint`. They were removed in `@objectstack/spec` 19.1.0.
+  - **Conversion** (protocol 19, `field-inline-grid-keys-to-placing-group`, applied after `master-detail-amount-field-defaulted` so that entry still reads a child's `inlineAmountField`; `os migrate meta --from 19.0`, stored rows and built artifacts): on a relationship whose parent is in the stack, each value moves onto the group the served parent draws for the child (a `.custom` extension's `fieldGroups`, else the parent's own, else an extension's `place[].group`). Where that group already declares the key, the field's value is deleted and the group's stands. Where no group places the child, the form never inlined it, so the key is deleted with a notice that names the group to add. Where the parent is not in the stack, a source keeps the key and reports a TODO; a built artifact deletes it with a notice naming the group key to write. On a field that is not a relationship, the keys are deleted.
+  - **Stored rows** (`applyConversionsToStoredItems`, new in `@objectstack/spec`): the doors that read every stored object row together convert them as one batch, so a stored child row's values land on its stored parent row's placing group (same environment, same state, any package). The boot hydration (`@objectstack/metadata-protocol` `loadMetaFromDb`) and the metadata service's plural read (`@objectstack/metadata` `DatabaseLoader`) serve the moved values without writing; `os migrate meta --stored --apply` re-saves both rows. A one-row read (a single item's read, a Studio edit) still deletes the child's keys with a notice, so run the stored pass before editing such a child in Studio. Where the parent has no placing group, or is not a stored row, the keys are deleted with a notice. Where a bare `relatedList: '<child>'` names two relationships of the child, the first one's values move and the second one's notice names both.
+  - **Readers.** `attachInlineSubforms` (app shell), `deriveDetail` / `MasterDetailForm` / `RecordBodyTableEditor` (plugin-form), `defineStack`'s identity-only column check and the lint's field-consumer, option-label and form-factor rules read the placing group only. A stored field value is no longer read beside a group. `MasterDetailForm` reads the parent's field groups off the schema its header form already loads.
+  - **Studio.** The field form no longer offers the three keys; the object form's field-group repeater offers `formColumns`, `inlineEdit` and `amountField`, and their help no longer names a relationship-field fallback (all 11 locales).
+  - **Lint.** `columns` on a field names the placing group's `formColumns` in its hint. A placing group's `formColumns` and `amountField` are judged and credited against the child.
+  - **Tests and comments only.** `@object-ui/types` retypes the grid field's `columns` to the spec's `InlineGridColumn`; `@object-ui/fields`, `@objectstack/metadata-core` and `@objectstack/platform-objects` change comments, translations and tests; `@objectstack/cli` and `@objectstack/scenarios` change tests and the lint corpus only. The FLS classification and the SQL driver's column map keep the three keys, because a stored body may still carry them until it is converted.
+  
+  Fix: move each value onto the parent's field group whose `relatedList` names the child:
+  
+  ```ts
+  // FROM — on the child object
+  fields: { invoice: { type: 'master_detail', reference: 'invoice', inlineEdit: 'grid', inlineColumns: [{ name: 'product' }, { name: 'quantity' }], inlineAmountField: 'amount' } }
+  // TO — on the parent object
+  fieldGroups: [{ key: 'lines', label: 'Line Items', relatedList: 'invoice_line', inlineEdit: 'grid', formColumns: [{ name: 'product' }, { name: 'quantity' }], amountField: 'amount' }]
+  ```
+  
+  `os migrate meta --from 19.0` lists the entry `field-inline-grid-keys-to-placing-group`.
+- 9c40ffc: feat(spec)!: a relationship field's `relatedListTitle` and `inlineTitle` retire; the titles are the parent's `relatedLists` entry `label` and the placing field group's `label`
+  
+  Clause-②: no (narrowing)
+  Metadata-protocol: narrowed
+  Skills-docs: #42177
+  
+  <!-- adr-0087: registered field-title-keys-to-parent, field-title-keys-to-parent-retired -->
+  
+  **BREAKING** FROM `field.relatedListTitle` / `field.inlineTitle` on a `lookup` or `master_detail` field TO the parent's layout: the `label` of the parent's `relatedLists` entry `{ list, label }` titles the related list, and the `label` of the parent's field group that places the child (`relatedList`) heads the placed table. A child's title on the parent's page is the parent's layout, not the relationship's (ruling 7732150933 on #41407). The translation keys move with them: `objects.<child>.fields.<field>.relatedListTitle` → `objects.<parent>._relatedLists.<list>.label`, and `.inlineTitle` → `objects.<parent>._sections.<group>.label`. No switch restores the field keys.
+  
+  - **Refused.** Both field keys, and both `FieldTranslationSchema` keys, are `retiredKey()` tombstones: authoring one fails `tsc` and the parse, with a prescription naming the parent key, at `os validate`, `os build` and `os lint`. They were removed in `@objectstack/spec` 19.1.0.
+  - **Conversion** (protocol 19, `field-title-keys-to-parent`; `os migrate meta --from 19.0`, stored rows and built artifacts):
+    - `relatedListTitle` becomes the `label` of the parent's entry for the list (`list` is the child, or `<child>.<field>` when the child has several relationships to the parent). Where the parent declares no `relatedLists`, the entry is written with `'*'` after it, so every other list keeps its place. A bare entry becomes `{ list, label }`; an entry that already has a `label` keeps it. Where the parent lists other entries but no `'*'` and not this list, the list shows no tab: a source keeps the key and reports a TODO (list it or drop the title), and a built artifact or stored row deletes it with a notice. Two such lists still draw without a tab, and both lose the title, headed by the child's plural label instead: a table a field group of the parent places, and a list another package brings.
+    - `inlineTitle` becomes the `label` of the field group that places the child **only when that group holds the table alone**. When the group also holds fields, its label heads those fields and the table, so it stands and the `inlineTitle` is dropped with a notice. Where no group places the child, the form never inlined it, and the key is deleted.
+    - A translation string moves to the parent key, unless that key already holds a string of its own (which stands). Where `inlineTitle` replaced a group's label, the group's old string translated the old label, so the moved string replaces it. A string whose title was deleted is deleted. In sources, a parent outside the stack keeps the key and reports a TODO; a built artifact deletes it with a notice.
+  - **Stored rows** (`applyConversionsToStoredItems`): object rows convert as one batch, as in 19.1's grid-key move. A stored translation row now converts with the stored object rows of its `state` beside it, so its strings land on the parent's keys. The boot hydration (`@objectstack/metadata-protocol` `loadMetaFromDb`) and the metadata service's plural read (`@objectstack/metadata` `DatabaseLoader`) serve the moved strings without writing. `os migrate meta --stored --apply` re-saves the rows. A one-row read or save of a translation row still deletes the strings with a notice, so run the stored pass first.
+  - **Paired `.custom` arrangement** (`@objectstack/objectql` `applyCustomArrangement`, ADR-0146 D10 amended): a `.custom` `relatedLists` entry that shows a list and has no `label` of its own now keeps the `label` the replaced entry for that exact list had (the owner's, or a placement's), so a title the conversion moved onto the owner's entry still shows under the arrangement. Only `label` is carried; a hidden entry carries nothing, and a bare child name over an owner `child.field` entry carries nothing (the served list would not be the translated one), so that case still loses the title. This also keeps an owner label authored before 19.1, which a bare arrangement entry used to drop. The lint's `_relatedLists` orphan rule and `os i18n extract` fold the same way.
+  - **Readers.** The i18n resolver no longer overlays either field key. The record page reads a related list's title from the parent's entry (`deriveRelatedLists`), and the app shell no longer copies the FK's `inlineTitle` onto a placed table (`MetadataProvider`): the placing group's section heads it. `os i18n extract` / `os i18n check` walk neither field key, and the save door's translated-echo restore no longer treats them as field slots.
+  - **Studio.** The field form no longer offers the two keys (all 11 locales). The object form's `relatedLists` entries and field-group repeater carry the titles.
+  - **Tests and comments only.** `@object-ui/plugin-form` changes a comment. `@objectstack/cli` changes tests and the lint corpus. `@objectstack/platform-objects` drops the two form rows' translations. The FLS classification and the SQL driver's column map keep both keys, because a stored body may still carry them until it is converted.
+  
+  Fix: move each title onto the parent:
+  
+  ```ts
+  // FROM — on the child objects
+  fields: { account: { type: 'lookup', reference: 'account', relatedListTitle: 'Open Invoices' } }       // invoice
+  fields: { invoice: { type: 'master_detail', reference: 'invoice', inlineTitle: 'Line Items' } }        // invoice_line
+  // TO — on the parents
+  relatedLists: [{ list: 'invoice', label: 'Open Invoices' }, '*']                                       // account
+  fieldGroups: [{ key: 'lines', label: 'Line Items', relatedList: 'invoice_line', inlineEdit: 'grid' }]  // invoice
+  ```
+- 86f59bb: fix(cli): `os generate view` names the translation key of the view label it adds
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  In a project that declares locales other than its source locale, `os generate object` names the translation keys the new object lacks and the file to add them to. `os generate view` printed only the generic locale line, so `os i18n check` went red on the new view's label with no key named.
+  
+  `os generate view` now prints the same note, narrowed to the label of the list view it wrote: `objects.OBJECT._views.default.label` for `os generate view OBJECT`, and `objects.OBJECT._views.VIEW.label` for `os generate view VIEW --object OBJECT`. Keys the object and its other views already lacked are not repeated. Nothing is written to a translation bundle; the generic locale line still follows.
+- 6231c90: fix(lint): rules that ask whether a parent's field group places a child list read the groups the parent is served with
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Follow-ups on the group placement of a child list (after the parent's field groups became the only thing that draws a child's table at a group):
+  
+  - An unplaced `master_detail` child no longer counts as drawing a line grid. The option-label check (`display-rule-option-label`) used to judge such a field's `inlineColumns` predicates, and a field `uiReadonlyWhen` reading `parent.F`, as if the record page drew the grid. It now judges them only where a field group of the parent places the child, as it already did for a lookup.
+  - The rules that ask "does a group of the parent place this child" now read the groups the registry serves the parent with: its own `fieldGroups`, a group an extension adds with `place` (where the parent declares `fieldGroups`), or the whole arrangement its `.custom` package writes. Before, they read only the parent's own `fieldGroups`. This covers the line-items and association inline-edit advice and `inline-edit-needs-bulk`, `field-no-consumers` (inline grid columns), `approval-detail-editable-while-pending` and the option-label check above. `os lint` hands the data-model sweep the whole stack for the same reason. `lintDataModel` and `lintInlineEditBulk` take an optional `{ stack }` second argument; without it, the objects are read as a stack of their own, as before.
+  - The `display-rule-option-label` explanation (`os explain display-rule-option-label`) now says where a line grid comes from as the check reads it: the `inlineColumns` of a `master_detail` or `lookup` field whose list a field group the parent is served with places. It used to say any `master_detail` field or a `relatedList: 'primary'` lookup, which no longer draws a grid on its own.
+  
+  Nothing an author writes changes meaning. Nothing to migrate.
+- 03104b0: fix(cli, driver-sql): `os migrate organization-ownership --apply` finishes on a MySQL database created by 17.x
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On a MySQL database a 17.x release created, the ceremony stopped at its column-drops step with 13 of 14 drops done: `sys_metadata.organization_id` was refused with "Column 'organization_id' has a generated column dependency", and the server then refused to start because the ceremony had not finished. The 17.x schema carried the overlay uniqueness of `sys_metadata` (`idx_sys_metadata_overlay_active`) on a STORED generated hash column that hashed `organization_id`, and MySQL does not drop a column such a column reads. The blocker also told the operator to run `os migrate apply --allow-destructive`, which refuses that drop.
+  
+  - **`@objectstack/cli`.** Before it drops a column, the column-drops step reads the generated columns that read it (MySQL) and applies the schema-drift entry for the index each one carries first, in its own call: the overlay index is rebuilt from today's declaration, `(type, name, package_id, bundle_member)`, with no `organization_id`. A column some generated column still reads is not dropped, and its blocker names that column. A failed drop's blocker no longer names `os migrate apply --allow-destructive`; it names the cause and says to re-run `--apply`. Re-running a stopped apply resumes it.
+  - **`@objectstack/driver-sql`.** Rebuilding a hash-shadow-carried index into a plain one (its new key fits MySQL's key length) now drops the old shadow column, which no index keys any more. It was left behind before, recomputed on every write and blocking the drop of every column it read.
+  
+  Upgrading a MySQL database from 17.x: run `os migrate organization-ownership --out PLAN`, review it, then `os migrate organization-ownership --apply --plan-file PLAN --backup-taken`. A database a previous attempt left with an unkeyed `idx_sys_metadata_overlay_active__hash` column gets a blocker naming the `ALTER TABLE sys_metadata DROP COLUMN idx_sys_metadata_overlay_active__hash` that clears it; then re-run `--apply`.
+- c36375a: feat(driver-sql): `os migrate plan` lists MySQL and MariaDB tables that still compare text loosely, with the statement that converts each
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `@objectstack/driver-sql` publishes two additions, and an author writes nothing new: the barrel now exports `detectTextCollationDriftEntries`, so the CLI reads `sys_packages` through the same reader the driver uses for object tables, and the exported `DriftOp` union gains the report-only member `convert_text_collation`.
+  
+  On MySQL and MariaDB, tables created before exact text comparison shipped keep a collation that ignores case, accents and trailing spaces, while tables created since compare text exactly. `os migrate plan` now lists each such table as a `convert_text_collation` change, together with the one `ALTER TABLE` statement that converts it. That covers the object tables and the package registry's `sys_packages`. An artifact-pinned boot lists the same tables as "schema change not applied" and still starts.
+  
+  ObjectStack never runs that statement: not at boot and not through `os migrate apply`, which reports the change as not applied. To convert a table, take a backup and run the shown statement against the database yourself. The stored values and the indexes stay as they are, and a later plan no longer lists the table. A table with a foreign key on one of its text columns is listed as BLOCKED and names the key: drop the key, convert both tables, then add it back. The steps are in the ObjectQL query syntax page, under "Converting an existing MySQL or MariaDB table".
+  
+  Not changed: PostgreSQL, SQLite and Turso report nothing new. A MySQL-family database that is not `utf8mb4`, or a server that does not have the exact collation, reports nothing either, because tables created there keep the default too. New `sys_packages` tables are still created at the database default.
+- 5d5271b: fix(runtime, cli): a project's declared default datasource reads its password from `OS_DATASOURCE_<NAME>_PASSWORD`
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A project whose `datasourceMapping` default rule names a declared `mysql` or `postgres` datasource with a credential-free URL could not boot: `os dev`, `os start` and `os serve` opened it as `default`, a name no password variable is read for, and MySQL answered `Access denied … (using password: NO)`. Every other datasource declared in code already read its variable. Now this one does too: a default datasource named `crm_primary` reads `OS_DATASOURCE_CRM_PRIMARY_PASSWORD` at connect.
+  
+  - The rules of the variable are unchanged. The name is derived from the datasource name, a declared credential wins, and the variable is read only while `OS_DATASOURCE_ENV_CREDENTIALS` is `on`, which `os serve`, `os start` and `os dev` set unless you do.
+  - `OS_DATABASE_URL` and `--database` still win over the declared default, and a database named that way never reads the variable.
+  - When the database refuses the login, the error names the variable to set.
+  - One-shot commands such as `os migrate plan` leave the switch off. With `OS_DATASOURCE_ENV_CREDENTIALS=on` in the environment or `.env`, they now read the variable for the default datasource, and `os migrate plan` / `apply` for every declared managed datasource they connect. Without it, their error names the switch.
+  
+  For hosts that embed the runtime: `createStandaloneStack` takes an optional `databaseUrlDatasource`, `DefaultDatasourcePlugin` an optional `credentialDatasource`, and `DatasourceConnectionService.connect()` an optional `credentialDatasource` beside `asDefault`. A host that passes none of them connects exactly as before.
+- 7097146: fix(core, cli): a failing `os test` scenario prints one plain error line, not a doubled "Error: Error:" prefix and a raw stack
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The runner stored the caught Error object as the scenario and step error, so `os test` printed it as `Error: Error: msg` and dumped the Node stack. It now stores the message string, as the setup and teardown paths already did, and `os test` no longer repeats the step error when it equals the scenario error.
+- 833cac3: fix(cli): `os migrate security-catalog-overlays` leaves another namespace's own permission set alone, and removes a package-unbound copy of its name by that copy's own row
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Package `crm` ships the permission set X, and package `hr` of another namespace keeps its own stored permission set X. The cold boot never refuses `hr`'s set: a permission set bound to a package of another namespace is that package's own. The step listed it anyway, as a row "the cold boot refuses", and `--apply` either deleted it (another package's own set removed) or, once a delete naming no package of such a name is refused `409`, failed on it, printed that the cold boot still refuses it, and exited 1. Beside it, the step could no longer delete a package-unbound copy of X that the boot does refuse: it deleted by the bare name, which that refusal covers, so the boot stayed refused.
+  
+  Now the step judges each stored row with the cold boot's own per-row reading, exported by `@objectstack/objectql` as `findStoredSecurityCatalogRowHolders` (beside `findPackageHeldSecurityCatalogNames`), so it leaves alone a permission set stored for a package that declares a namespace of its own (not the holder's, not a shared one such as `base`, not the holder's customization package), unless the platform requests that name itself. A set stored for a holder's customization package is judged by its base package, whichever of two packages shipping the name registered first: where two packages of different namespaces ship the name, the set stored for the customization package of the one registered second is still listed, although the cold boot does not refuse it. `--apply` deletes each listed row that belongs to a package through the usual, audited metadata delete, naming that package. The JSON `heldBy` of a row now names the packages the boot holds that row against.
+  
+  A copy of a permission set or position that belongs to no package has no package to name. So `--apply`, once the rows that belong to a package are done, reads the stored rows of each such name again. When none that belongs to a package is left, the copy goes through the usual, audited delete. When a package's own row of that name is still stored (enabled or disabled, such as another namespace's package's own set, which the step never lists, or a listed row whose delete failed in the same run), the step removes the copy by its own row directly from the metadata store, keeps every package's row, and says why under the row (JSON `reason`, naming the packages whose rows are stored). That removal leaves no entry in the metadata audit log and sends no change notification to open editors or watchers; the item's history still records it, under the step's name (`os migrate security-catalog-overlays`) and no operator's identity, as for every row the step removes. Where the usual delete is asked and refuses, the row stays in place and is reported as not deleted. A legacy plural spelling or a capability is removed directly from the store, as the step always did.
+  
+  Nothing to change for an operator: run the step as before. A deployment whose only matching rows were other namespaces' own permission sets now previews nothing and exits 0.
+- 60f8e95: fix(cli): `os migrate security-catalog-overlays` no longer lists a customized permission set the cold boot does not refuse
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  When two packages of different namespaces both ship a permission set of one name, and the customer customized it in the customization pair (`<base>.custom`) of the package registered second, the cold boot does not refuse that stored row: hydration grafts the envelope of the package the pair-scoped lookup answers, the one registered first, and keeps it only when the pair is that package's. The upgrade step judged the row by its base in either registration order, so it listed the row as held against the base, and `--apply` deleted the customization.
+  
+  `findStoredSecurityCatalogRowHolders` now derives the stamp a pair's row wears the way hydration grafts it, from the same registry lookup, so the step lists exactly what the boot refuses in both registration orders. Where the base registered first, the row is listed and deleted as before. Nothing an author can write changes.
+- 3e8be7e: feat: the package upgrade plan names the incoming permission sets above the AI ceiling that an AI service account holds
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Before an upgrade installs, its plan now says which permission sets the incoming version ships that carry what the AI agent ceiling clears (View All, Modify All, View All Fields, the destructive class, a system permission or an admin scope) while an AI service account holds the set today, directly or through a position. Each entry names the set, its package, the items the ceiling clears, the AI service accounts (and how they hold it) and the remedy: set the object's `readScope` to `'org'` for the set, which the ceiling keeps. It is advice only: the upgrade is never refused or held for it, and the ceiling is still applied when the accounts are evaluated. After the upgrade, the access upgrade report run at startup reports the same finding.
+  
+  - `@objectstack/plugin-security` registers the reading as the `security.agentCeilingPlan` service. It uses the same ceiling check and the same AI holder read as the startup report.
+  - `@objectstack/objectql`: the `manifest` service's `planUpgrade` asks that service when a plan is requested. Its answer's `environment` gains an optional `agentCeilingClamps` member. The member is absent when the runtime has no such service. It is `null` when the holders could not be read, so a failed read never looks like "no AI account holds it".
+  - `@objectstack/cli`: `os package install --dry-run` and `os deploy` print the class under "Permission sets above the AI ceiling that AI service accounts hold". When the holders could not be read, they print that instead.
+- e1f47ae: fix(security): after an app upgrade, access adjustments the app did not touch are no longer reported as something the upgrade changed
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An administrator who added a permission set to an app's position, or a permission to an app's set, saw it reported as "wider" after every upgrade, even when the new version did not touch that position or set. The real changes were hidden among them.
+  
+  - **Upgrade dry run** (`os package install --dry-run`, `os deploy --dry-run`): adjustments the upgrade leaves as they are stay listed, in a group of their own that asks for no acknowledgement and no longer says "the app's value becomes". Only new or changed ones are under "need your acknowledgement", as the real install already asked.
+  - **Setup → Upgrade Notices**, and the banners that read it, leave out an adjustment the app's upgrades did not touch. A change nobody has dealt with stays listed through later upgrades. An app upgraded before this release, or not through the runtime's install door, has no record of what changed, so everything is listed there as before.
+  
+  New, all optional: `unchanged` on a finding of the upgrade plan, of the install door's `accessAdjustments` and of `GET /security/access-adjustment-findings`; `basedOn` and `installedVersion` beside it on the install door's. `@objectstack/core` exports `classifyAccessUpgradeAdjustments`, `accessAdjustmentsToAcknowledge` and the type `AccessUpgradeSides`.
+- 171236a: fix(cli): `os package export` no longer prints an install line for a package an install refuses as it is
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  `os package export` writes every package as the runtime served it, and its closing lines printed an `os package install` line for each one. A package carrying access adjustments of an installed app (usually a `.custom` pair) was listed like the rest, and installing it in another environment was then refused.
+  
+  - **The exporter.** Each file is still written exactly as served. A package that carries such adjustments gets no install line. A warning names the file and each key with the permission sets, positions or objects it adjusts:
+    - a non-empty `permissionExtensions` or `positionExtensions` is refused by every install;
+    - an `objectExtensions` row carrying a `sharingModel` is refused unless the target environment already holds the same value.
+  
+    The warning says to remove those keys before installing the file, then make the same adjustments in Setup in the target environment (Permission sets, Positions, Access overview).
+  - **`@objectstack/cloud-connection`.** Exports `pairCarriedAccessAdjustments(body)`, the pure answer of which adjustments a package body carries. The pair install door's two refusals now read the same answer, so the door and the exporter cannot drift. The refusal text is unchanged.
+- 4f21fd9: fix(cli): `os migrate meta --write` writes the 19.0 → 19.1 layout edits into apps built the way the scaffold builds them
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On an app that seeds its objects with `defineSeed` and builds its fields with `Field.lookup` / `Field.masterDetail`, `os migrate meta --from 19.0 --write` left nearly every edit to be made by hand. Where the app also translated a related list's title or a line-item table's heading, the command restored every file it had written. It now writes these edits, and a second run finds none of them left. On the 19.0.0 showcase app it writes 22 of 22 changes, where it wrote none before.
+  
+  - An object passed to `defineSeed` of `@objectstack/spec` no longer counts as a second use of that object, so its edits are written. A function of your own with the same name, or any other second use, still leaves the edit to you.
+  - A field built by a `Field.*` helper that takes a config object is edited in that config. `Field.select`, `Field.user` and `Field.autonumber` rewrite what they are given, so their edits are still listed for you. So is the removal of a key the helper writes itself, such as `max` in `Field.rating(5, { max: 10 })`: without it the field would be built with `max: 5`.
+  - A title that moves from a child's field to its parent, with its translations, is written at both ends or at neither.
+  - A group added to an object's `fieldGroups` is written after the ones you have. Your own entries and comments keep their text.
+  - When the check after a write reports a change at a place the write did not name, only that conversion's edits are put back. Before, every file was restored.
+  
+  The report now lists a moved key at the line it was removed from, and under the file it went to. In `--json`, such an entry in `write.written` carries `movedFrom`. Nothing to migrate.
+- ada6154: fix(runtime,cli): the first `os start` on a new database logs no false database error, and `os dev` no longer promises an in-place upgrade it then refuses
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **A new, empty database.** The first `os serve`, `os start` or `os dev` on it could log `DATABASE_ERROR` with `no such table: sys_migration`, although the server started normally. The protocol 19 start-up check now first asks the database whether that table exists, and reads it only when it does. A read of `sys_migration` that fails on a database that has the table is reported as before.
+  - **A PostgreSQL development database from 17.x.** `os dev` said that it upgrades the database in place, keeping a copy first, and on the next line that it does not. It now says the first only for a local SQLite file. For any other database it prints only the second message, which says to run the two migration commands yourself.
+- b3d35b1: `os migrate apply` now builds three unique indexes that only a server start built before (#42938).
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The indexes are on `sys_setting`, `sys_notification_preference` and `sys_metadata_activation`. If you ran `os migrate apply` as the owner of the tables and the server as a user without DDL rights, you never got them: each start printed three ERROR lines, and a second tenant-level row for one setting was accepted.
+  
+  - **What to do:** run `os migrate apply` once as the owner of the tables. It builds a missing index even when nothing else has changed, so a deploy script that got `in_sync` before can get `confirmation_required` if it runs without `--yes`. That happens once, except on MySQL before 8.0.13 and MariaDB before 10.3: they cannot build the index on `sys_metadata_activation`, which stays listed on every run.
+  - `os migrate plan` lists the indexes before they are built.
+  - If rows already collide, that index is refused, no row is changed, and the plan says how many rows are in the way. `os migrate duplicates` lists them.
+  - When nothing is left to apply but an index is refused or could not be read, `os migrate apply --json` answers `in_sync_partial`, not `in_sync`.
+  - With `--json`, `os migrate apply` adds `schemaSyncIndexes` (the indexes it listed) and `builtIndexes` (the names it built).
+  - A server start leaves an index on SQLite alone when it already has the right definition. Before, each start dropped and rebuilt the first two.
+  
+  `@objectstack/metadata-protocol` exports `resolveIndexSeamForTable`, `readRuntimeIndexStanding` and the type `RuntimeIndexStanding`, and `collectRuntimeIndexPreflight` takes an optional `migrations` list.
+- 208f4e7: feat(cli): `os package publish --install` and `os deploy` can confirm an upgrade that changes access choices on ObjectOS Cloud
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The hosted control plane refuses an upgrade that would change what an access choice made in the environment covers (`409 ACCESS_UPGRADE_CONFIRMATION_REQUIRED`) until the request carries the findings' token. The command line had no way to send it, so the upgrade could only be finished in the console.
+  
+  - `os package publish --install` takes `--confirm-access-upgrade <token>`, and `os deploy` takes it on ObjectOS Cloud too, where it was refused before. Both send it as `confirm_access_upgrade`, beside `--confirm-upgrade` for schema findings.
+  - The refusal prints every finding and the exact command that confirms them. An upgrade that meets both stops gets one command with both flags. On a terminal, `os deploy` asks `Deploy anyway, accepting each finding as listed? [y/N]`, as it does for schema findings.
+  - `--dry-run`, and the plan printed before an install, report the access findings as well. Before, a dry run could read as clean and the publish then stopped. When not every access choice could be read, the dry run says so.
+  - `os deploy --json` gains `accessWouldStop`, and `confirm` names every token the upgrade needs.
+  
+  An upgrade with nothing to confirm sends the request it always sent. `os package install` and `os deploy` to a self-hosted runtime are unchanged: they already took the flag.
+  
+  `@objectstack/spec` records, in the error code ledger's provenance waivers, that the command line names this code itself when a dry run predicts the refusal. No code is added.
+- f305fe2: fix(verify): `os verify --parent-write-reach` judges a detail that declares `writeRequiresMasterRead` by read on its master
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  A `controlled_by_parent` detail that declares `sharing.controlledByParent.writeRequiresMasterRead: true` may be written by anyone who can read its master, under the detail's own permissions (ADR-0055 §3 as amended). `os verify --parent-write-reach` expected edit on the master for every detail, so it reported the correct writes of such a detail as `CONTRADICTED` and exited 1.
+  
+  - **The expected answer follows the declaration.** For a detail with the key, the second half of the comparison is whether the persona can read the master, measured by its own read of the master record. A detail without the key is judged as before, by an empty update of the master.
+  - **An unreadable master is probed for such a detail.** Its edit, delete and create are expected to be refused, and one that is admitted is reported `contradicted`. An app with such a detail runs one more verifier persona, `master-unreadable`, which is granted nothing on the root master and writes those details only.
+  - **The report says which rule applied.** The object's line carries `[writeRequiresMasterRead: judged by read on the master, not edit]`, and the case and the object result carry `writeRequiresMasterRead: true`.
+  
+  An app that declares the key nowhere gets the same personas, probes and verdicts as before.
+- 9cf7066: fix(cli): `os migrate meta --write` names the spread that keeps an edit back, and writes into literals with no trailing comma
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  - **A key that a spread would bring back is left to you, with the spread named.** In `{ ...base, relatedList: true }`, where `base` carries `relatedList` too, removing the key would only uncover the value of `base`. The command used to write the edit, find the key still there, and put the edit back without saying why. It now leaves that one site from the start and lists it as `[spread]`, with the spread and its line. A spread whose keys the command cannot read, such as `...makeBase()`, is treated the same way. The other sites of the same conversion are still written.
+  - **A key or an entry is now added to a literal with no trailing comma.** When a new line went after a last member such as `label: 'Deal'`, the edit was refused as `[entangled]` or `[layout]`, "overlaps another site's edit". A config laid out like JSON lost most of its edits this way. The member now takes its comma and the new lines follow it.
+  - **`--json` no longer lists sites as written when nothing was.** When the command restored every file (`write.status` is `restored`), or stopped before it changed one (`unwritten`), `write.written` and `write.files` still listed the planned sites, and `write.range` could still say `written`. Both lists are now empty. Each of those sites is in `write.manual` with the kind `unverified` and the reason, and so is the declared protocol range in `write.range`.
+  
+  Nothing to migrate. A script that read `write.written` without checking `write.status` now gets the true list.
+- 222cfeb: `os migrate` no longer lists an index as work on a server that can never build it, and a start on MySQL no longer reports an index that is in place as one it could not rebuild (#43078).
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  The two indexes are on `sys_setting` and `sys_notification_preference`. They need a functional key part, which MariaDB does not have and MySQL has since 8.0.13.
+  
+  - **MariaDB, and MySQL before 8.0.13:** `os migrate plan` shows the two as not built, with the server's version as the reason, and `os migrate apply` does not ask for confirmation because of them. When nothing else is left, `--json` answers `in_sync_partial`. The entries in `schemaSyncIndexes` have the new `status` `unsupported`. The declared index stays, so rows with an empty `user_id` can still repeat; `os migrate duplicates` lists them.
+  - The ERROR line at a server start on MariaDB now gives that reason. Before, it said `Unknown column 'expression'`.
+  - **MySQL 8.0.13 and later:** a server that runs as a user without DDL rights no longer logs "could not rebuild" for these two at each start. The start reads the index and, when it is the right one, sends no DDL.
+  
+  `@objectstack/metadata-protocol` exports `readRuntimeIndexObstacle`.
+- 4b8ffc9: fix(service-automation,metadata-protocol)!: a flow credential belongs to one flow of one package
+  
+  Clause-②: yes (narrowing)
+  Metadata-protocol: semantic
+  
+  <!-- adr-0087: registered flow-credential-of-a-shared-flow-name-saved-again -->
+  
+  **BREAKING** for a flow whose name two or more packages hold. A flow whose name another package uses got no working webhook. A flow credential (the secret of an inbound webhook, or the signing secret of an `http` step) now belongs to one flow of one package. No switch restores the old behaviour.
+  
+  Who has to act: every flow whose name two or more packages hold at the first boot after the upgrade, a disabled package included, when its credential was saved before. So too a flow whose name a package that has since been removed held when the credential was saved. **Save the credential again**, on each package's flow that uses one; for an installed package's flow, save it in its customization package. Save it empty where the flow needs none. While two or more packages hold the name, `os migrate stored-references bind` can also give a refused credential that names no package to one of them, but saving it again is preferred, and is the only way for any other; the command's help says what to check first, and its prompt now names the flow and its audit row says who ran it.
+  
+  How to find them: every boot logs one warning per such flow, starting `[Automation] flow 'NAME' of package`, until its credential is saved again. Uninstalling one of the two packages does not settle it.
+  
+  What you see until then:
+  
+  | Where | Before | After |
+  |:--|:--|:--|
+  | A post to the flow's webhook | Not working: often `401` | `503 SERVICE_UNAVAILABLE`, and a warning in the log |
+  | An `http` step with a signing secret | The request was sent | The request is not sent and the run fails, naming the flow |
+  | Saving or publishing the flow without the credential | Saved | `409 RESOURCE_CONFLICT`, asking to save the credential again |
+  
+  A flow whose name one package holds at that first boot keeps its credential, also when another package takes the name later. If its package was not loaded at that boot, or another package has a draft of a flow of that name, a warning says so: save the credential once to keep it in that case. The same goes for a stored flow that names no package and holds the name alone, but no warning says so: save its credential once too. If a package you have since removed once held the name too, save the credential once to be sure it is the right one. The first boot leaves the record `flow-credential-owners` in `sys_migration`.
+  
+  Unchanged: a flow whose name one package holds, and a webhook secret named by `secretRef`. The upgrade deletes no credential.
+- d0d5baf: `os migrate plan` names every UNIQUE index in the database that no metadata declares, so an index left behind by a removed app no longer refuses rows while the plan says there is nothing to migrate (#43090).
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  An index that was declared under its own `name` keeps that name in the database, where it looks the same as one an operator made. The plan used to pass both over in silence. It now lists each one in a section of its own, with its columns and the statement that removes it:
+  
+  - PostgreSQL gets `ALTER TABLE … DROP CONSTRAINT` or `DROP INDEX`, whichever the index needs. MySQL gets `ALTER TABLE … DROP INDEX`, and SQLite gets `DROP INDEX`.
+  - The section is not drift. `os migrate apply` gets no change from it, and `total`, `changes` and the exit code stay as they were. If you made the index, leave it.
+  - With nothing else to migrate, the closing line says that such an index still refuses rows, where it said the schema was in sync.
+  - `--json` has the new field `undeclaredUniqueIndexes`: `{ status: "read", indexes }` or `{ status: "unreadable", detail }`.
+  
+  Plain indexes, partial and expression indexes, and the indexes the platform builds for itself are not listed. Indexes with a generated name are still offered as `drop_index`, as before.
+  
+  `@objectstack/driver-sql` exports `readUndeclaredUniqueIndexes` and the type `UndeclaredUniqueIndex`.
+- 3a255e1: fix(verify): `os verify --parent-write-reach` judges the owner's edit of a detail that declares `ownerMayEdit` by read on its master
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  On a `controlled_by_parent` detail that declares `sharing.controlledByParent.ownerMayEdit: true`, the owner of a record may edit it with read access to the master (ADR-0055 §3 as amended). `os verify --parent-write-reach` expected edit on the master for every write, so it reported that correct edit as `CONTRADICTED` and exited 1.
+  
+  - **The owner's edit is judged by read on the master.** Every other write of such a detail is judged as before, by edit on the master: an edit of a record another principal owns, every delete, and every create.
+  - **The owner's edit is probed under a master the owner cannot read**, and is expected to be refused. An app with such a detail runs the `master-unreadable` verifier persona, as one that declares `writeRequiresMasterRead` does.
+  - **A detail below such a master still needs edit up the chain.** The owner of the master may edit it on read, and a write on the detail may not rely on that, so the edit of the master's own master is measured too.
+  - **The report says which rule applied.** The object's line carries `[ownerMayEdit: the owner's edit judged by read on the master, every other write by edit]`, and the case and the object result carry `ownerMayEdit: true`.
+  - **The `--parent-write-reach` help text names the key** beside `writeRequiresMasterRead`.
+  
+  On an object that carries no `owner_id` column the key names nobody, and every write is judged by edit. An app that declares the key nowhere gets the same personas, probes and verdicts as before.
+- 0606056: fix(metadata-protocol): MariaDB refuses a second organization-wide row for one setting or notification preference
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  On MariaDB nothing stopped two `sys_setting` rows for one organization-wide or platform-wide setting, or two `sys_notification_preference` rows for one default that applies to every user, and which of the two applied was unspecified. The declared unique index does not cover rows with an empty `user_id`, and MariaDB cannot build the tighter index the other databases use.
+  
+  MariaDB 10.3 and later now get a second unique index on each table, over the rows with no `user_id`: `uniq_sys_setting_userless` and `uniq_sys_notification_preference_userless`. The declared index stays as it is. They are built after schema sync, by a serving boot or by `os migrate apply`, and `os migrate plan` lists them under those names.
+  
+  A database that already holds such duplicates keeps every row. The index is then not built, and the server log says how many rows collide and gives a query that lists them; `os migrate duplicates` lists them too. Delete the rows that should not apply, then run `os migrate apply` or restart.
+  
+  MySQL before 8.0.13 and MariaDB before 10.3 can build neither form and still report that at startup.
+  
+  New export from `@objectstack/metadata-protocol`: `readRuntimeIndexForm(exec, table, client)` answers the index a server gets on a table when it is not the one the preflight describes, and `undefined` otherwise. `os migrate plan` reads it.
+- 3f802c9: fix(cli): a command that fails delivers its whole output to a pipe
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  A long report from a command that exits non-zero could lose its end when the output went to a pipe (`os validate | tee report.txt`, a script reading `os migrate meta --write`), with nothing saying so. The `os` entry point now waits until stdout and stderr have been taken before it ends a failed command. Exit codes are unchanged, a closed pipe (`| head -1`) still ends the command at once, and a reader that takes nothing for 10 seconds is no longer waited for.
+  
+  A command that calls `process.exit()` itself does not pass through this path. `os lint` without `--json` is one: send a long report of a failing run to a file, or read it from `--json`.
+- d312da9: Clause-②: no
+  
+  Metadata-protocol: none
+  
+  `os explain agent` no longer lists `access` and `permissions` among an agent's optional fields: both keys are retired from the agent (`@objectstack/spec`), and an agent acts as the person who runs it.
+- 22f3915: fix(plugin-audit): audit sealing goes on at any rate of writes, on every supported store
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  GHSA-2747-cqx6-pgxr. A checkpoint part now holds at most 10,000 rows and at most what a text column of the checkpoints' store holds. On MySQL, whose `TEXT` column holds 65,535 bytes, that is up to 978 rows a part, fewer where row ids are long. A busier hour is sealed as more consecutive parts of one unbroken chain. PostgreSQL and SQLite seal as before. No column and no checkpoint format changes, and there is nothing to migrate or to set.
+  
+  A chain that is behind catches up by itself on the next passes, and one info line names the chains and the hours that were sealed late. If the database still refuses a chain's checkpoint row, only that chain waits: an error line names the chain, the hour and what to do, and the other chains are sealed. When three chains in a row are refused, the fault is the store's: the pass stops there, an error line says so, and the next pass tries again.
+  
+  `os audit verify` now also counts the rows past their sealing time that no checkpoint covers yet, per chain and with their oldest hour: a warning in the text output, and the new `uncovered` field of the JSON report (`null` for `--bundle`). They do not change the verdict or the exit code. If the count cannot finish, the report says where it stopped and why (`uncovered_incomplete`), and the verdict on the sealed hours stands.
+  
+  The sealer and `os audit verify` step through a ledger's hours forward only and leave out no hour between two steps, whatever text form a stored `created_at` has. In that check a row is judged in the hour it is stored in, up to the last sealed one and from before the first one a checkpoint names: one that no trusted checkpoint lists reads `late` and unsealed, live and with `--bundle`. A checkpoint answers only for the row it is judged against.
+- 83f3f17: fix(metadata-protocol): deleting a customized item removes the customization its address serves, and never a disabled package's version
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Resetting a dashboard, report, view, translation or email template while naming the package that ships it (`DELETE /api/v1/meta/:type/:name?package=ID`, Studio's reset, `os meta delete --package`) now removes the environment's own customization when that is what the package's address shows, and answers `reset: true` with a message saying so. It used to answer success and change nothing. Where the address shows something else, or the item cannot be read there, the answer is still `reset: false` and nothing is removed. So it is wherever the same delete naming no package is refused `403 NOT_OVERRIDABLE`: for a read-only package that takes customizations, `os migrate packageless-overlays` moves the row into its `<package>.custom` package, and naming that package removes it; a kernel package has none, and its row stays served.
+  
+  A delete or a draft discard that names no package no longer removes the version a disabled package stored while an enabled package ships the item: it removes the environment's own customization instead, and the disabled package's version is back when the package is enabled again.
+- 7d991ab: fix(cli): `os generate types` keeps an object's or a field's label inside its comment
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  The generated types show each object's and field's label in a block comment. A label is free text, so a comment end inside it is now written escaped, and the file stays one interface per object whatever the labels hold. An ordinary label is written as before.
+- f740ce0: fix(spec, cli): `os migrate meta` across protocol 19 lists a deleted record form's `forms` translation entry and names every comment `--write` drops
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  Three gaps in what `os migrate meta --from 18` tells you about the protocol-19 form move (ADR-0159), closed:
+  
+  - **A dead `forms['OBJECT.KEY']` entry is listed.** When the move deletes an internal record form, a translation bundle entry keyed by that form's name under the `forms` family (`forms['crm_lead.form']`) is now listed among the sites the move left for you, beside the `objects.OBJECT._sections` tails it already listed. The translator reads that entry for a form of that name alone, so once no form of your stack holds the name, nothing reads it. It is left in place: delete it unless a form of another package carries the name. An entry whose name a `forms[]` item, or a form left in `views[]`, still holds is not listed.
+  - **No `_sections` tail is listed by mistake when one object is reached twice.** A section a record page declares through an object it references twice, once deep in the page and once near its root, is now read; before, the deeper reference hid it and its `_sections` tail could be listed as unread.
+  - **`--write` names the comments it drops.** The move writes a moved form from its converted value, which carries no comment, and a removed block takes its lines with it, so the comments inside an old view block did not survive the rewrite. The command now lists, after the write, each written site whose comments it dropped, with each comment and its line, so you can copy back the ones that still apply. `--json` carries the same list as `write.droppedComments`, present only when a comment was dropped. Nothing is written differently.
+  
+  Nothing to migrate.
+- 8069d8b: feat(rest): the anonymous form doors carry a per-form, per-address limit
+  
+  Clause-②: no
+  Metadata-protocol: none
+  
+  `GET /forms/SLUG` and `POST /forms/SLUG/submit` (and their `/environments/ENV` forms) now carry a built-in limit for each form and each client address: 20 requests per door in a 60-second window. Over the limit a door answers `429` in the platform's error envelope, `{ success: false, error: { code: 'RATE_LIMIT_EXCEEDED', message, httpStatus: 429, details: { retryAfterSeconds } } }`, with a `Retry-After` header carrying the same whole seconds.
+  
+  - One form has one budget per client address on the server, whichever mount or environment address the request arrives through.
+  - A request counts once its slug names an open form, before the door reads or validates what was sent, so a submission the door refuses spends the budget an accepted one does. A slug that names no open form spends nothing.
+  - The client address is the platform's one client-address rule: forwarded headers count only where the deployment declares a trusted proxy (`server.trustProxy`). Behind a reverse proxy, declare it in `server.trustProxy` so each visitor counts under its own address; a counted request carrying a forwarded-address header the rule did not believe is logged once, naming that setting. Requests whose address cannot be established share one key per form and door, and the server logs that once.
+  - The counters live in the kernel `cache` service when one is registered, so server processes sharing that cache share one limit; without one each process counts on its own, and the server logs that once.
+  - The limit is always on and has no metadata key or setting.
+  - The Console's `/forms/SLUG` redirect answers the door's `429` with its `Retry-After` instead of the not-found answer. A visit through that link spends two counts at the resolve door: the redirect asks the door, and the form page asks again when it loads.
+- 4edaa5a: feat(security): the upgrade plan and the access upgrade boot report list every customer access adjustment an app upgrade meets
+  
+  Clause-②: yes (widening)
+  Metadata-protocol: none
+  
+  Widened published surface (additive, no metadata-protocol change, so every bump stays `patch`): `@objectstack/core` now exports, from its security entry, the values `ACCESS_ADJUSTMENT_CLASSES`, `ACKNOWLEDGED_ACCESS_ADJUSTMENT_CLASSES`, `OBJECT_EXTENSION_TYPE`, `appAccessSideOf`, `classifyAccessAdjustments`, `compareAccessAdjustmentFindings` and `readAccessAdjustmentRows`, and the types `AccessAdjustmentClass`, `AccessAdjustmentFinding`, `AccessAdjustmentRegistry`, `AccessAdjustmentRow`, `AccessAdjustmentRowType`, `AccessAdjustmentSides` and `AppAccessSide`; in `@objectstack/objectql`, `planUpgrade(...).environment` gains `accessAdjustments`; in `@objectstack/plugin-security`, the access upgrade report (`AccessUpgradeReport`, reached through `accessUpgradeDelta` and `AccessUpgradeCheckResult`) gains `adjustments`, always present on the report the plugin produces, `AccessUpgradeCheckResult.stop` gains `'adjustments-unreadable'`, the `security.access_upgrade` notification payload gains `adjustments`, and `UpgradeReportTopicMessageId` gains 10 message ids. `adjustments` is optional where a report is an input to `accessUpgradeDelta`: a report built by hand without it is still taken, read as no adjustment finding, so existing callers keep compiling.
+  
+  An app's paired `.custom` package can adjust its access in three rows: an object extension's `sharingModel`, a `position_extension` and a `permission_extension`. The customer's value always stays in force, so an upgrade can leave an adjustment that no longer means what the customer chose. Those rows are now read and classified by one rule, `classifyAccessAdjustments` in `@objectstack/core`, in two places:
+  
+  - **Before the upgrade**, the package upgrade plan (`planUpgrade`, the install door's dry run) answers `environment.accessAdjustments`: each adjusted cell compared with the incoming version of the app, with the installed value beside it. `null` means the adjustments could not be read.
+  - **After the upgrade**, the access upgrade boot report lists the same findings against the app as installed, and the one administrator notification per finding set names each of them in the reader's language.
+  
+  The classes, in the order they are listed:
+  
+  - `orphan_tightening_lost` — the target is gone, and the evidence says it may live on under another name, so a tightening no longer takes effect (needs acknowledgement);
+  - `in_force_wider_than_app` — the customer's value grants more than the app's (needs acknowledgement);
+  - `unreadable` — the row cannot be applied, so its target grants nothing;
+  - `in_force_narrower_than_app`, `equal_to_app` (can be cleaned up in Setup) and `orphan_harmless`;
+  - `vendor_added_set` — information, plan only: the app added a permission set to a position the customer adjusted.
+  
+  How "renamed" is told from "deleted": a field or position counts as renamed when a surviving field of the object, or a surviving position, names the old name in `renamedFrom`. A permission set records no earlier name, so when a set is gone under its name, a patch that withheld anything is reported as `orphan_tightening_lost`.
+  
+  `os package install --dry-run` and `os deploy --dry-run` print the new section with the rest of the plan. Nothing rewrites, cleans or moves an adjustment row: every next step is the administrator's, in Setup.
+- Updated dependencies [11a513d]
+- Updated dependencies [b08059b]
+- Updated dependencies [c584bcc]
+- Updated dependencies [764cedb]
+- Updated dependencies [a26d685]
+- Updated dependencies [90e67df]
+- Updated dependencies [53fc00b]
+- Updated dependencies [e46c261]
+- Updated dependencies [f281490]
+- Updated dependencies [70e4759]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [90e9e2b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [4848a6c]
+- Updated dependencies [7461a1b]
+- Updated dependencies [259b4e6]
+- Updated dependencies [db00998]
+- Updated dependencies [d5966cd]
+- Updated dependencies [5556b4c]
+- Updated dependencies [f21e44d]
+- Updated dependencies [31b4f79]
+- Updated dependencies [c75e85c]
+- Updated dependencies [2fdfb52]
+- Updated dependencies [5ea7e14]
+- Updated dependencies [43b8028]
+- Updated dependencies [2477b84]
+- Updated dependencies [d156225]
+- Updated dependencies [a6e397f]
+- Updated dependencies [d64c775]
+- Updated dependencies [9d43f98]
+- Updated dependencies [8e1bdaf]
+- Updated dependencies [1d6694e]
+- Updated dependencies [49ebb32]
+- Updated dependencies [49ebb32]
+- Updated dependencies [009162c]
+- Updated dependencies [e460caf]
+- Updated dependencies [0c7959c]
+- Updated dependencies [587d859]
+- Updated dependencies [c26b3c6]
+- Updated dependencies [6766e88]
+- Updated dependencies [1f0d878]
+- Updated dependencies [da8d751]
+- Updated dependencies [72abbb5]
+- Updated dependencies [f18a1b8]
+- Updated dependencies [79606e5]
+- Updated dependencies [7b8072c]
+- Updated dependencies [e616fe4]
+- Updated dependencies [ca04ff3]
+- Updated dependencies [2bc14ef]
+- Updated dependencies [e4e6a8b]
+- Updated dependencies [aba2bd7]
+- Updated dependencies [26ecc96]
+- Updated dependencies [942eff4]
+- Updated dependencies [fefeb16]
+- Updated dependencies [45b8630]
+- Updated dependencies [378fcff]
+- Updated dependencies [00c70a4]
+- Updated dependencies [547ad54]
+- Updated dependencies [f1b64bb]
+- Updated dependencies [3625b39]
+- Updated dependencies [259b4e6]
+- Updated dependencies [259b4e6]
+- Updated dependencies [a442d47]
+- Updated dependencies [62e3972]
+- Updated dependencies [3c36c35]
+- Updated dependencies [9558a2c]
+- Updated dependencies [e0afdad]
+- Updated dependencies [b75a578]
+- Updated dependencies [2cf6526]
+- Updated dependencies [c668f87]
+- Updated dependencies [c1c6f1d]
+- Updated dependencies [0507d7d]
+- Updated dependencies [be76641]
+- Updated dependencies [c019c17]
+- Updated dependencies [4907260]
+- Updated dependencies [e4a88c2]
+- Updated dependencies [41974a3]
+- Updated dependencies [2586315]
+- Updated dependencies [312b9ef]
+- Updated dependencies [e0e3004]
+- Updated dependencies [704cf13]
+- Updated dependencies [af9ccf7]
+- Updated dependencies [0491682]
+- Updated dependencies [334088b]
+- Updated dependencies [fedc665]
+- Updated dependencies [85e8fbf]
+- Updated dependencies [58a9c5b]
+- Updated dependencies [c4da115]
+- Updated dependencies [37a76a9]
+- Updated dependencies [7dd7de8]
+- Updated dependencies [3c0db9d]
+- Updated dependencies [65a3ada]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [a950bde]
+- Updated dependencies [2a74566]
+- Updated dependencies [f93438b]
+- Updated dependencies [f93438b]
+- Updated dependencies [ccce3f1]
+- Updated dependencies [f4c6c63]
+- Updated dependencies [1bd5051]
+- Updated dependencies [bf2ce07]
+- Updated dependencies [2977b4a]
+- Updated dependencies [a7abd48]
+- Updated dependencies [776182d]
+- Updated dependencies [1173b82]
+- Updated dependencies [019209c]
+- Updated dependencies [085ad99]
+- Updated dependencies [083506e]
+- Updated dependencies [a937aa7]
+- Updated dependencies [262f3d2]
+- Updated dependencies [62c7d13]
+- Updated dependencies [20a0f20]
+- Updated dependencies [262f3d2]
+- Updated dependencies [8aa4747]
+- Updated dependencies [b41e4e2]
+- Updated dependencies [0c7bad4]
+- Updated dependencies [2bc8079]
+- Updated dependencies [1645420]
+- Updated dependencies [e616fe4]
+- Updated dependencies [2bc8079]
+- Updated dependencies [db8ee02]
+- Updated dependencies [a844a80]
+- Updated dependencies [7b46174]
+- Updated dependencies [6cb5e03]
+- Updated dependencies [9f815db]
+- Updated dependencies [e79431a]
+- Updated dependencies [0a131f8]
+- Updated dependencies [3fa0a4d]
+- Updated dependencies [000cdde]
+- Updated dependencies [82404a7]
+- Updated dependencies [6a0b696]
+- Updated dependencies [7e91033]
+- Updated dependencies [cacbc0f]
+- Updated dependencies [c8142d6]
+- Updated dependencies [a694652]
+- Updated dependencies [35b28d6]
+- Updated dependencies [942e6de]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [76ea6ac]
+- Updated dependencies [adff987]
+- Updated dependencies [f4df3a1]
+- Updated dependencies [564d8c1]
+- Updated dependencies [adff987]
+- Updated dependencies [c8dbaa8]
+- Updated dependencies [49eff8a]
+- Updated dependencies [d4ff527]
+- Updated dependencies [83b3d03]
+- Updated dependencies [871ab1c]
+- Updated dependencies [ba75be8]
+- Updated dependencies [bf52b7a]
+- Updated dependencies [c828771]
+- Updated dependencies [2a7deab]
+- Updated dependencies [c65793f]
+- Updated dependencies [a17f8bd]
+- Updated dependencies [465d011]
+- Updated dependencies [1d9ccc4]
+- Updated dependencies [6ad334a]
+- Updated dependencies [9dadb5b]
+- Updated dependencies [5762ff4]
+- Updated dependencies [f3eff5d]
+- Updated dependencies [da28b1c]
+- Updated dependencies [63c1d06]
+- Updated dependencies [5a715a8]
+- Updated dependencies [4871475]
+- Updated dependencies [ae81901]
+- Updated dependencies [0fff1bb]
+- Updated dependencies [20b5b67]
+- Updated dependencies [819c4d7]
+- Updated dependencies [bd1e8a0]
+- Updated dependencies [49a5c8c]
+- Updated dependencies [86b723c]
+- Updated dependencies [c1e522c]
+- Updated dependencies [ba0b78a]
+- Updated dependencies [e4763ed]
+- Updated dependencies [e3095d5]
+- Updated dependencies [0214814]
+- Updated dependencies [d1e10d1]
+- Updated dependencies [61864b9]
+- Updated dependencies [2e612cb]
+- Updated dependencies [1ae9f34]
+- Updated dependencies [b9e92a9]
+- Updated dependencies [7d8a50a]
+- Updated dependencies [df9fddd]
+- Updated dependencies [1555f9c]
+- Updated dependencies [142f598]
+- Updated dependencies [bb7c9d5]
+- Updated dependencies [ec9d781]
+- Updated dependencies [b943379]
+- Updated dependencies [ad6f17c]
+- Updated dependencies [5c58b30]
+- Updated dependencies [3660fd5]
+- Updated dependencies [ddffa67]
+- Updated dependencies [ee0a46b]
+- Updated dependencies [cbb9c39]
+- Updated dependencies [e351710]
+- Updated dependencies [36d4659]
+- Updated dependencies [bee9299]
+- Updated dependencies [9ed2a28]
+- Updated dependencies [95b6441]
+- Updated dependencies [292986b]
+- Updated dependencies [e6cb116]
+- Updated dependencies [2aabcde]
+- Updated dependencies [d72d51c]
+- Updated dependencies [207b75f]
+- Updated dependencies [94fee2c]
+- Updated dependencies [877dec7]
+- Updated dependencies [b2ba440]
+- Updated dependencies [8d0e61f]
+- Updated dependencies [1645420]
+- Updated dependencies [cd1ebf5]
+- Updated dependencies [db1cb3f]
+- Updated dependencies [2df4098]
+- Updated dependencies [1c9fff1]
+- Updated dependencies [d713572]
+- Updated dependencies [4d2b470]
+- Updated dependencies [0dce3b2]
+- Updated dependencies [ce61bd0]
+- Updated dependencies [473dc1c]
+- Updated dependencies [4f13eb9]
+- Updated dependencies [f390025]
+- Updated dependencies [9cec8fd]
+- Updated dependencies [1645420]
+- Updated dependencies [12105d8]
+- Updated dependencies [896a77f]
+- Updated dependencies [cafae93]
+- Updated dependencies [cafae93]
+- Updated dependencies [08c65a1]
+- Updated dependencies [b6832cf]
+- Updated dependencies [23997ba]
+- Updated dependencies [9510b47]
+- Updated dependencies [991b30e]
+- Updated dependencies [f013498]
+- Updated dependencies [b3f4664]
+- Updated dependencies [cfcd65e]
+- Updated dependencies [80c4f2f]
+- Updated dependencies [d656f97]
+- Updated dependencies [e616fe4]
+- Updated dependencies [b9c24da]
+- Updated dependencies [17268d4]
+- Updated dependencies [a22d4ee]
+- Updated dependencies [66b503e]
+- Updated dependencies [7d1970f]
+- Updated dependencies [8115364]
+- Updated dependencies [103c54b]
+- Updated dependencies [72d796b]
+- Updated dependencies [83697e6]
+- Updated dependencies [db2d3b2]
+- Updated dependencies [ead82c3]
+- Updated dependencies [590963f]
+- Updated dependencies [b2c2d2a]
+- Updated dependencies [0302b6c]
+- Updated dependencies [bd0b854]
+- Updated dependencies [d4ffd37]
+- Updated dependencies [5c30fb5]
+- Updated dependencies [2f0afd3]
+- Updated dependencies [752363f]
+- Updated dependencies [baf4e8c]
+- Updated dependencies [b79fa53]
+- Updated dependencies [2616903]
+- Updated dependencies [65705a2]
+- Updated dependencies [4c861da]
+- Updated dependencies [69b329a]
+- Updated dependencies [5d5ecd3]
+- Updated dependencies [6cb499d]
+- Updated dependencies [a8eb72b]
+- Updated dependencies [be6c69c]
+- Updated dependencies [ba7f411]
+- Updated dependencies [990ea57]
+- Updated dependencies [d6ea164]
+- Updated dependencies [bdda6cc]
+- Updated dependencies [e7d8393]
+- Updated dependencies [52779b6]
+- Updated dependencies [b6a9040]
+- Updated dependencies [dcd4901]
+- Updated dependencies [5133021]
+- Updated dependencies [3918944]
+- Updated dependencies [8d04790]
+- Updated dependencies [0fb3ab7]
+- Updated dependencies [67d5678]
+- Updated dependencies [cc2ad02]
+- Updated dependencies [83f0bcf]
+- Updated dependencies [e2cda71]
+- Updated dependencies [e01dbc4]
+- Updated dependencies [ab638f6]
+- Updated dependencies [6ac6bc0]
+- Updated dependencies [3e3199c]
+- Updated dependencies [2b031ff]
+- Updated dependencies [76d0eeb]
+- Updated dependencies [5edf1d2]
+- Updated dependencies [a2a26ab]
+- Updated dependencies [16d12a6]
+- Updated dependencies [b6516c6]
+- Updated dependencies [4cd75c6]
+- Updated dependencies [3f451de]
+- Updated dependencies [7bce322]
+- Updated dependencies [1be6a09]
+- Updated dependencies [4d8be2c]
+- Updated dependencies [0edc6b8]
+- Updated dependencies [1fd9f3a]
+- Updated dependencies [f00e443]
+- Updated dependencies [20a7a30]
+- Updated dependencies [ffe79a2]
+- Updated dependencies [43d8b41]
+- Updated dependencies [a509018]
+- Updated dependencies [da58113]
+- Updated dependencies [7a1efc8]
+- Updated dependencies [3f55ac0]
+- Updated dependencies [b9e6c45]
+- Updated dependencies [e9c44f7]
+- Updated dependencies [331a258]
+- Updated dependencies [f24b710]
+- Updated dependencies [1e528d0]
+- Updated dependencies [3015370]
+- Updated dependencies [c7869c8]
+- Updated dependencies [969f716]
+- Updated dependencies [a1a6ef7]
+- Updated dependencies [b041ccd]
+- Updated dependencies [29f54dd]
+- Updated dependencies [91bfc3d]
+- Updated dependencies [833cac3]
+- Updated dependencies [91158f3]
+- Updated dependencies [05a5cfc]
+- Updated dependencies [f28aecc]
+- Updated dependencies [8c1b17e]
+- Updated dependencies [58bc56b]
+- Updated dependencies [ea8651b]
+- Updated dependencies [a8e3037]
+- Updated dependencies [6ec77ca]
+- Updated dependencies [f6406c8]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [f53f5a6]
+- Updated dependencies [5e7ea61]
+- Updated dependencies [049557b]
+- Updated dependencies [5cebb41]
+- Updated dependencies [c979ba5]
+- Updated dependencies [da53019]
+- Updated dependencies [0aaa3a4]
+- Updated dependencies [0d1ff1d]
+- Updated dependencies [9c40ffc]
+- Updated dependencies [88ea89f]
+- Updated dependencies [171530a]
+- Updated dependencies [5ea6c4c]
+- Updated dependencies [476ab74]
+- Updated dependencies [94650e7]
+- Updated dependencies [bf49cae]
+- Updated dependencies [d6991bd]
+- Updated dependencies [5e170d4]
+- Updated dependencies [5e170d4]
+- Updated dependencies [b03a7df]
+- Updated dependencies [84915fe]
+- Updated dependencies [e4697e9]
+- Updated dependencies [4d00ac5]
+- Updated dependencies [edbdd0e]
+- Updated dependencies [5092b5b]
+- Updated dependencies [2b81ead]
+- Updated dependencies [b478fd6]
+- Updated dependencies [63c5587]
+- Updated dependencies [4e194f3]
+- Updated dependencies [439bde1]
+- Updated dependencies [d9fd5a4]
+- Updated dependencies [6d281d5]
+- Updated dependencies [2db81e2]
+- Updated dependencies [7949539]
+- Updated dependencies [3b060da]
+- Updated dependencies [7a981f7]
+- Updated dependencies [6f8b480]
+- Updated dependencies [3e477bd]
+- Updated dependencies [f63dcab]
+- Updated dependencies [09b3c34]
+- Updated dependencies [509c0a0]
+- Updated dependencies [c37597b]
+- Updated dependencies [aa69d0c]
+- Updated dependencies [fe1c39d]
+- Updated dependencies [c40cc3d]
+- Updated dependencies [099fb6a]
+- Updated dependencies [fab77af]
+- Updated dependencies [0f1587e]
+- Updated dependencies [b8f01e8]
+- Updated dependencies [6231c90]
+- Updated dependencies [67aaba9]
+- Updated dependencies [07e90f6]
+- Updated dependencies [0d58aee]
+- Updated dependencies [161d77f]
+- Updated dependencies [98b8f4f]
+- Updated dependencies [6231c90]
+- Updated dependencies [6231c90]
+- Updated dependencies [842cb5c]
+- Updated dependencies [bb3f4c3]
+- Updated dependencies [0a746e1]
+- Updated dependencies [7b32597]
+- Updated dependencies [f157d8d]
+- Updated dependencies [71b10e5]
+- Updated dependencies [70e3c41]
+- Updated dependencies [e269b84]
+- Updated dependencies [bd997fc]
+- Updated dependencies [c659531]
+- Updated dependencies [585275d]
+- Updated dependencies [007b1a9]
+- Updated dependencies [d3a5b8f]
+- Updated dependencies [ce0c0e2]
+- Updated dependencies [4b1f58d]
+- Updated dependencies [6cd9a00]
+- Updated dependencies [e7b5f35]
+- Updated dependencies [7df350d]
+- Updated dependencies [8ad74a9]
+- Updated dependencies [c596704]
+- Updated dependencies [78608f8]
+- Updated dependencies [5cfa297]
+- Updated dependencies [c4ade50]
+- Updated dependencies [1e587b6]
+- Updated dependencies [2441a7a]
+- Updated dependencies [2441a7a]
+- Updated dependencies [774f1f8]
+- Updated dependencies [aae9bdb]
+- Updated dependencies [9e0685d]
+- Updated dependencies [d7aa411]
+- Updated dependencies [9619945]
+- Updated dependencies [7501e72]
+- Updated dependencies [8750ca1]
+- Updated dependencies [d7b6513]
+- Updated dependencies [61f5eee]
+- Updated dependencies [808b276]
+- Updated dependencies [b376cc8]
+- Updated dependencies [394c4bb]
+- Updated dependencies [11cb717]
+- Updated dependencies [03104b0]
+- Updated dependencies [9b9b123]
+- Updated dependencies [55c682d]
+- Updated dependencies [c36375a]
+- Updated dependencies [b08b869]
+- Updated dependencies [f5a9bd6]
+- Updated dependencies [f2883d1]
+- Updated dependencies [dc69f0d]
+- Updated dependencies [dd3c79a]
+- Updated dependencies [d5665c3]
+- Updated dependencies [41ff86e]
+- Updated dependencies [103b16a]
+- Updated dependencies [5ba042d]
+- Updated dependencies [bd6539f]
+- Updated dependencies [5d5271b]
+- Updated dependencies [c333f60]
+- Updated dependencies [b9faaaf]
+- Updated dependencies [25feadc]
+- Updated dependencies [f0f255d]
+- Updated dependencies [6b56f3e]
+- Updated dependencies [de3050b]
+- Updated dependencies [dfadfc2]
+- Updated dependencies [eeccdaf]
+- Updated dependencies [7097146]
+- Updated dependencies [bb16b29]
+- Updated dependencies [ceb4163]
+- Updated dependencies [c245405]
+- Updated dependencies [5042ee7]
+- Updated dependencies [e684348]
+- Updated dependencies [b90bb6c]
+- Updated dependencies [c3a8421]
+- Updated dependencies [4ada480]
+- Updated dependencies [d0154d5]
+- Updated dependencies [6f40352]
+- Updated dependencies [76a5e67]
+- Updated dependencies [ecacb34]
+- Updated dependencies [e5ab6d9]
+- Updated dependencies [092fcd5]
+- Updated dependencies [8e29d2d]
+- Updated dependencies [f15fe5b]
+- Updated dependencies [15a0e9e]
+- Updated dependencies [f11d6df]
+- Updated dependencies [945a6b7]
+- Updated dependencies [6e3ab95]
+- Updated dependencies [833cac3]
+- Updated dependencies [1b09139]
+- Updated dependencies [44b4480]
+- Updated dependencies [04ce6f1]
+- Updated dependencies [7a7d3b2]
+- Updated dependencies [60f8e95]
+- Updated dependencies [045a0b9]
+- Updated dependencies [746a64b]
+- Updated dependencies [acb4bab]
+- Updated dependencies [18bd119]
+- Updated dependencies [d7f7290]
+- Updated dependencies [7658dc8]
+- Updated dependencies [cc8a0d8]
+- Updated dependencies [3403d33]
+- Updated dependencies [660744d]
+- Updated dependencies [4bfc1f4]
+- Updated dependencies [a77f7aa]
+- Updated dependencies [d571c42]
+- Updated dependencies [2849019]
+- Updated dependencies [cb8da87]
+- Updated dependencies [4a9b07e]
+- Updated dependencies [d802299]
+- Updated dependencies [3ebd694]
+- Updated dependencies [c1e90ad]
+- Updated dependencies [287ecd6]
+- Updated dependencies [da69403]
+- Updated dependencies [f12bc7b]
+- Updated dependencies [cc2adeb]
+- Updated dependencies [37fee99]
+- Updated dependencies [1b82e13]
+- Updated dependencies [bc45e9a]
+- Updated dependencies [96546b0]
+- Updated dependencies [4c89bcd]
+- Updated dependencies [903cdb8]
+- Updated dependencies [4502342]
+- Updated dependencies [91337af]
+- Updated dependencies [98dfead]
+- Updated dependencies [d0e97dc]
+- Updated dependencies [5db01f4]
+- Updated dependencies [c356c04]
+- Updated dependencies [a186d68]
+- Updated dependencies [3903b28]
+- Updated dependencies [290090f]
+- Updated dependencies [83f8957]
+- Updated dependencies [9b3088c]
+- Updated dependencies [36948e8]
+- Updated dependencies [a295b81]
+- Updated dependencies [506a279]
+- Updated dependencies [297fcee]
+- Updated dependencies [d343cb9]
+- Updated dependencies [ec4d1bc]
+- Updated dependencies [48929d6]
+- Updated dependencies [6415a0f]
+- Updated dependencies [1acd044]
+- Updated dependencies [2eeb90a]
+- Updated dependencies [3e8be7e]
+- Updated dependencies [496d06a]
+- Updated dependencies [54a348d]
+- Updated dependencies [54a348d]
+- Updated dependencies [52555a2]
+- Updated dependencies [3facb45]
+- Updated dependencies [8f98dda]
+- Updated dependencies [91d32de]
+- Updated dependencies [75b73e0]
+- Updated dependencies [c6f33b8]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [cf5c08e]
+- Updated dependencies [08f94ea]
+- Updated dependencies [d6c2382]
+- Updated dependencies [1de5d7f]
+- Updated dependencies [17500a7]
+- Updated dependencies [3a42e75]
+- Updated dependencies [f9cc2a8]
+- Updated dependencies [e5aabf5]
+- Updated dependencies [707d8ae]
+- Updated dependencies [2ee1d2a]
+- Updated dependencies [5771104]
+- Updated dependencies [b535805]
+- Updated dependencies [f2eaa80]
+- Updated dependencies [641bbc0]
+- Updated dependencies [7206756]
+- Updated dependencies [4354e26]
+- Updated dependencies [9ba1bc0]
+- Updated dependencies [367cb60]
+- Updated dependencies [1b37ab0]
+- Updated dependencies [a03b7e8]
+- Updated dependencies [5e53fe5]
+- Updated dependencies [68a7275]
+- Updated dependencies [8f5b22f]
+- Updated dependencies [86e3be6]
+- Updated dependencies [71b49c3]
+- Updated dependencies [98b265b]
+- Updated dependencies [a24493b]
+- Updated dependencies [6a80e41]
+- Updated dependencies [0dcfc43]
+- Updated dependencies [21b1e80]
+- Updated dependencies [d70670a]
+- Updated dependencies [a9696c4]
+- Updated dependencies [7f47c10]
+- Updated dependencies [e2c2a52]
+- Updated dependencies [eb5aa6b]
+- Updated dependencies [fea154e]
+- Updated dependencies [ae2251f]
+- Updated dependencies [90ab22c]
+- Updated dependencies [b2b6721]
+- Updated dependencies [55f0059]
+- Updated dependencies [8674aba]
+- Updated dependencies [c4b4e28]
+- Updated dependencies [94f9b12]
+- Updated dependencies [6d3fb10]
+- Updated dependencies [3a2af41]
+- Updated dependencies [e7d9e67]
+- Updated dependencies [45eece5]
+- Updated dependencies [e32ed74]
+- Updated dependencies [d866687]
+- Updated dependencies [d6f762b]
+- Updated dependencies [35f08b1]
+- Updated dependencies [d4f6018]
+- Updated dependencies [05fd5b7]
+- Updated dependencies [88c82ed]
+- Updated dependencies [eee52ca]
+- Updated dependencies [e1f47ae]
+- Updated dependencies [171236a]
+- Updated dependencies [0bddcb5]
+- Updated dependencies [c2033b3]
+- Updated dependencies [8036882]
+- Updated dependencies [e88bc4e]
+- Updated dependencies [6386b11]
+- Updated dependencies [f887ed7]
+- Updated dependencies [66abe4e]
+- Updated dependencies [d7e803b]
+- Updated dependencies [1e5f496]
+- Updated dependencies [dc975f3]
+- Updated dependencies [e72f157]
+- Updated dependencies [77af6ee]
+- Updated dependencies [cc81214]
+- Updated dependencies [7da6df8]
+- Updated dependencies [0cb15ae]
+- Updated dependencies [e0cb389]
+- Updated dependencies [afd853c]
+- Updated dependencies [92f4374]
+- Updated dependencies [deffbf0]
+- Updated dependencies [6932803]
+- Updated dependencies [863ee04]
+- Updated dependencies [589d701]
+- Updated dependencies [3970890]
+- Updated dependencies [db0bbc7]
+- Updated dependencies [46a4a37]
+- Updated dependencies [5e79c27]
+- Updated dependencies [3e5f0cd]
+- Updated dependencies [a783a25]
+- Updated dependencies [0d4831a]
+- Updated dependencies [c99990f]
+- Updated dependencies [8fa6d4d]
+- Updated dependencies [2cf0be6]
+- Updated dependencies [9e3a14f]
+- Updated dependencies [74ee189]
+- Updated dependencies [adbcc00]
+- Updated dependencies [06151b1]
+- Updated dependencies [f4c32f6]
+- Updated dependencies [56f4e36]
+- Updated dependencies [f71e270]
+- Updated dependencies [51f1c12]
+- Updated dependencies [fe438f7]
+- Updated dependencies [ae8bb53]
+- Updated dependencies [2769681]
+- Updated dependencies [e356b87]
+- Updated dependencies [e21af03]
+- Updated dependencies [180bb1f]
+- Updated dependencies [dd8bc92]
+- Updated dependencies [4d758c9]
+- Updated dependencies [cae9d21]
+- Updated dependencies [64108f3]
+- Updated dependencies [f3ae8b5]
+- Updated dependencies [e0a7bf1]
+- Updated dependencies [e73daa9]
+- Updated dependencies [1c32ef5]
+- Updated dependencies [ef08b1e]
+- Updated dependencies [ada6154]
+- Updated dependencies [69ac64e]
+- Updated dependencies [f727a7c]
+- Updated dependencies [6932803]
+- Updated dependencies [142e558]
+- Updated dependencies [7e1a1d0]
+- Updated dependencies [b3682da]
+- Updated dependencies [dd19ff0]
+- Updated dependencies [9065a76]
+- Updated dependencies [2b3c8a3]
+- Updated dependencies [64d8a89]
+- Updated dependencies [2d64897]
+- Updated dependencies [58eb9f9]
+- Updated dependencies [1962b32]
+- Updated dependencies [f578e5a]
+- Updated dependencies [0941f80]
+- Updated dependencies [73b94cf]
+- Updated dependencies [b3d35b1]
+- Updated dependencies [016bb1a]
+- Updated dependencies [6ebf7ec]
+- Updated dependencies [9e23482]
+- Updated dependencies [395e6f6]
+- Updated dependencies [208f4e7]
+- Updated dependencies [71cd326]
+- Updated dependencies [64e6432]
+- Updated dependencies [32e0eac]
+- Updated dependencies [a0a5ba3]
+- Updated dependencies [6d8238a]
+- Updated dependencies [ac4e11f]
+- Updated dependencies [ee23720]
+- Updated dependencies [3c63b09]
+- Updated dependencies [8bd5d5f]
+- Updated dependencies [aef95d2]
+- Updated dependencies [c22b8cb]
+- Updated dependencies [1a44249]
+- Updated dependencies [f1f1e20]
+- Updated dependencies [0302694]
+- Updated dependencies [75c5317]
+- Updated dependencies [87a283c]
+- Updated dependencies [41a3b70]
+- Updated dependencies [c11aad6]
+- Updated dependencies [5214dbd]
+- Updated dependencies [50296b7]
+- Updated dependencies [70f63bc]
+- Updated dependencies [f305fe2]
+- Updated dependencies [3228c7a]
+- Updated dependencies [03e7db2]
+- Updated dependencies [e9dba30]
+- Updated dependencies [2d64897]
+- Updated dependencies [fc720fa]
+- Updated dependencies [0842436]
+- Updated dependencies [32e225c]
+- Updated dependencies [bf2df78]
+- Updated dependencies [222cfeb]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [4b8ffc9]
+- Updated dependencies [0fd3ee7]
+- Updated dependencies [d0d5baf]
+- Updated dependencies [b1824e5]
+- Updated dependencies [463ca7e]
+- Updated dependencies [4bf052c]
+- Updated dependencies [eab5d15]
+- Updated dependencies [062f668]
+- Updated dependencies [dd9d238]
+- Updated dependencies [b79d031]
+- Updated dependencies [5f34098]
+- Updated dependencies [a6ede3e]
+- Updated dependencies [3a255e1]
+- Updated dependencies [614322a]
+- Updated dependencies [0606056]
+- Updated dependencies [e2b927f]
+- Updated dependencies [f95471f]
+- Updated dependencies [5ee600a]
+- Updated dependencies [e5cc244]
+- Updated dependencies [29916c0]
+- Updated dependencies [cc0f275]
+- Updated dependencies [31f5b10]
+- Updated dependencies [4b342a9]
+- Updated dependencies [f60197b]
+- Updated dependencies [c986559]
+- Updated dependencies [3e650db]
+- Updated dependencies [5ad29d4]
+- Updated dependencies [a64c7de]
+- Updated dependencies [ccd952c]
+- Updated dependencies [e081648]
+- Updated dependencies [acf5afc]
+- Updated dependencies [1da04d6]
+- Updated dependencies [648304f]
+- Updated dependencies [1115352]
+- Updated dependencies [d4e6807]
+- Updated dependencies [3894020]
+- Updated dependencies [161af62]
+- Updated dependencies [901ed15]
+- Updated dependencies [a7d4a70]
+- Updated dependencies [7388931]
+- Updated dependencies [c1b94e0]
+- Updated dependencies [b7b0bb0]
+- Updated dependencies [dcf452f]
+- Updated dependencies [42ee699]
+- Updated dependencies [40cf12a]
+- Updated dependencies [5113048]
+- Updated dependencies [38a9327]
+- Updated dependencies [9ff8a75]
+- Updated dependencies [b064398]
+- Updated dependencies [fac0952]
+- Updated dependencies [96aa58c]
+- Updated dependencies [97702d7]
+- Updated dependencies [89d1f39]
+- Updated dependencies [fce4479]
+- Updated dependencies [644ebcb]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [fa62b8f]
+- Updated dependencies [04a9123]
+- Updated dependencies [32cf777]
+- Updated dependencies [d312da9]
+- Updated dependencies [d312da9]
+- Updated dependencies [b1961a3]
+- Updated dependencies [073f719]
+- Updated dependencies [bdd12c5]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7ba7692]
+- Updated dependencies [8fdd228]
+- Updated dependencies [26ffcb1]
+- Updated dependencies [1a18380]
+- Updated dependencies [648e7c8]
+- Updated dependencies [dc4a308]
+- Updated dependencies [1061c61]
+- Updated dependencies [4a20148]
+- Updated dependencies [bb38bc6]
+- Updated dependencies [b1c9ff5]
+- Updated dependencies [190a627]
+- Updated dependencies [0bec31d]
+- Updated dependencies [22f3915]
+- Updated dependencies [99cfd3c]
+- Updated dependencies [10503f0]
+- Updated dependencies [acef5b1]
+- Updated dependencies [7591791]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [3775622]
+- Updated dependencies [3306328]
+- Updated dependencies [b24f51f]
+- Updated dependencies [cb45508]
+- Updated dependencies [a775911]
+- Updated dependencies [0b23774]
+- Updated dependencies [0b23774]
+- Updated dependencies [d4d9c92]
+- Updated dependencies [3bebc0f]
+- Updated dependencies [16aa2a1]
+- Updated dependencies [a214433]
+- Updated dependencies [8654050]
+- Updated dependencies [c880dac]
+- Updated dependencies [edc21c4]
+- Updated dependencies [83f3f17]
+- Updated dependencies [adfbca4]
+- Updated dependencies [6184b14]
+- Updated dependencies [133cfb0]
+- Updated dependencies [b9bcc37]
+- Updated dependencies [5a53ada]
+- Updated dependencies [79231db]
+- Updated dependencies [7d991ab]
+- Updated dependencies [14f572c]
+- Updated dependencies [ba971d9]
+- Updated dependencies [3d8ac4f]
+- Updated dependencies [2d181e0]
+- Updated dependencies [058ab49]
+- Updated dependencies [35f3285]
+- Updated dependencies [2f44e88]
+- Updated dependencies [4799bcc]
+- Updated dependencies [bbc8b00]
+- Updated dependencies [28c924f]
+- Updated dependencies [654a8cc]
+- Updated dependencies [8365b9f]
+- Updated dependencies [6856c69]
+- Updated dependencies [11a2fd0]
+- Updated dependencies [46ef353]
+- Updated dependencies [a9cdefb]
+- Updated dependencies [7514e6b]
+- Updated dependencies [cda8802]
+- Updated dependencies [6a318a2]
+- Updated dependencies [4b50c2e]
+- Updated dependencies [ec40424]
+- Updated dependencies [d25c799]
+- Updated dependencies [73cc7be]
+- Updated dependencies [b3b8eb0]
+- Updated dependencies [75281fe]
+- Updated dependencies [56dc79e]
+- Updated dependencies [d4c984e]
+- Updated dependencies [40bbd9b]
+- Updated dependencies [f7eda88]
+- Updated dependencies [f586b7f]
+- Updated dependencies [f981e0e]
+- Updated dependencies [0b0e31f]
+- Updated dependencies [13d304a]
+- Updated dependencies [e15f44a]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [e7eedf7]
+- Updated dependencies [33e8b13]
+- Updated dependencies [2c126c1]
+- Updated dependencies [82d20a8]
+- Updated dependencies [12a5f19]
+- Updated dependencies [adcf39b]
+- Updated dependencies [f740ce0]
+- Updated dependencies [a8c5383]
+- Updated dependencies [acf6297]
+- Updated dependencies [a3dc3c7]
+- Updated dependencies [d1d4aea]
+- Updated dependencies [c868d22]
+- Updated dependencies [c9f9536]
+- Updated dependencies [ccea750]
+- Updated dependencies [72c9d11]
+- Updated dependencies [c7b090c]
+- Updated dependencies [90a72b3]
+- Updated dependencies [2ea54c2]
+- Updated dependencies [ca6b61b]
+- Updated dependencies [03fdce3]
+- Updated dependencies [46015a9]
+- Updated dependencies [3965282]
+- Updated dependencies [6e512c9]
+- Updated dependencies [8069d8b]
+- Updated dependencies [6f97086]
+- Updated dependencies [d769a66]
+- Updated dependencies [764d2c9]
+- Updated dependencies [93c070a]
+- Updated dependencies [fee01fb]
+- Updated dependencies [33bc81f]
+- Updated dependencies [135bf33]
+- Updated dependencies [c06d999]
+- Updated dependencies [df50f34]
+- Updated dependencies [4f9d413]
+- Updated dependencies [b7a139a]
+- Updated dependencies [ba0d567]
+- Updated dependencies [14f572c]
+- Updated dependencies [274f3a2]
+- Updated dependencies [b4eb83a]
+- Updated dependencies [f19fe6d]
+- Updated dependencies [155b1b0]
+- Updated dependencies [a0a6aea]
+- Updated dependencies [f5917e5]
+- Updated dependencies [b0396a2]
+- Updated dependencies [b0396a2]
+- Updated dependencies [f6e2b2f]
+- Updated dependencies [adbb1ab]
+- Updated dependencies [c2eaa7f]
+- Updated dependencies [23207d2]
+- Updated dependencies [0186f13]
+- Updated dependencies [2a09e09]
+- Updated dependencies [2a60d89]
+- Updated dependencies [11e584a]
+- Updated dependencies [5b83b84]
+- Updated dependencies [808781b]
+- Updated dependencies [557de0e]
+- Updated dependencies [742f100]
+- Updated dependencies [7ba9931]
+- Updated dependencies [e7c29eb]
+- Updated dependencies [5ba727d]
+- Updated dependencies [63e4a8c]
+- Updated dependencies [c2eaa7f]
+- Updated dependencies [e506e3a]
+- Updated dependencies [8b4251f]
+- Updated dependencies [69eef86]
+- Updated dependencies [4edaa5a]
+- Updated dependencies [4e746b4]
+  - @objectstack/service-automation@19.1.0
+  - @objectstack/spec@19.1.0
+  - @objectstack/core@19.1.0
+  - @objectstack/plugin-security@19.1.0
+  - @objectstack/client@19.1.0
+  - @objectstack/metadata-protocol@19.1.0
+  - @objectstack/lint@19.1.0
+  - @objectstack/plugin-auth@19.1.0
+  - @objectstack/verify@19.1.0
+  - @objectstack/service-settings@19.1.0
+  - @objectstack/plugin-approvals@19.1.0
+  - @objectstack/metadata-core@19.1.0
+  - @objectstack/objectql@19.1.0
+  - @objectstack/service-messaging@19.1.0
+  - @objectstack/service-analytics@19.1.0
+  - @objectstack/platform-objects@19.1.0
+  - @objectstack/metadata@19.1.0
+  - @objectstack/cloud-connection@19.1.0
+  - @objectstack/rest@19.1.0
+  - @objectstack/mcp@19.1.0
+  - @objectstack/service-knowledge@19.1.0
+  - @objectstack/runtime@19.1.0
+  - @objectstack/plugin-audit@19.1.0
+  - @objectstack/formula@19.1.0
+  - @objectstack/plugin-sharing@19.1.0
+  - @objectstack/plugin-webhooks@19.1.0
+  - @objectstack/service-print@19.1.0
+  - @objectstack/setup@19.1.0
+  - @objectstack/service-datasource@19.1.0
+  - @objectstack/driver-sql@19.1.0
+  - @objectstack/driver-turso@19.1.0
+  - @objectstack/plugin-email@19.1.0
+  - @objectstack/plugin-hono-server@19.1.0
+  - create-objectstack@19.1.0
+  - @objectstack/service-package@19.1.0
+  - @objectstack/trigger-record-change@19.1.0
+  - @objectstack/console@19.1.0
+  - @objectstack/driver-memory@19.1.0
+  - @objectstack/service-storage@19.1.0
+  - @objectstack/types@19.1.0
+  - @objectstack/driver-sqlite-wasm@19.1.0
+  - @objectstack/observability@19.1.0
+  - @objectstack/trigger-schedule@19.1.0
+  - @objectstack/account@19.1.0
+  - @objectstack/workbench@19.1.0
+  - @objectstack/driver-mongodb@19.1.0
+  - @objectstack/knowledge-pgvector@19.1.0
+  - @objectstack/plugin-pinyin-search@19.1.0
+  - @objectstack/service-cache@19.1.0
+  - @objectstack/service-job@19.1.0
+  - @objectstack/service-mailbox@19.1.0
+  - @objectstack/service-push@19.1.0
+  - @objectstack/service-queue@19.1.0
+  - @objectstack/service-realtime@19.1.0
+  - @objectstack/service-record-context@19.1.0
+  - @objectstack/service-segmenter@19.1.0
+  - @objectstack/service-sms@19.1.0
+  - @objectstack/trigger-api@19.1.0
+
 ## 19.0.0
 
 ### Minor Changes
